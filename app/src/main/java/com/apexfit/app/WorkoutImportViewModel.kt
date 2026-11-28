@@ -303,6 +303,7 @@ class WorkoutImportViewModel @Inject constructor(
             return
         }
 
+        val generation = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()
         _uiState.value = _uiState.value.copy(isSaving = true, errorMessage = null, validationErrors = emptyList())
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -380,7 +381,7 @@ class WorkoutImportViewModel @Inject constructor(
                     }
                 }
 
-                repository.updateWorkoutPlan(plan, sessions, exercises)
+                com.apexfit.app.utils.LocalDataGate.mutate(generation) { repository.updateWorkoutPlan(plan, sessions, exercises) }
                 withContext(Dispatchers.Main) {
                     _uiState.value = _uiState.value.copy(isSaving = false, saveCompleted = true)
                     onSaved()
