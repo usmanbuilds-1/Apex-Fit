@@ -179,6 +179,15 @@ internal fun SavedWorkoutReportScreen(sessionId: String, progressViewModel: Prog
 
 @Composable
 internal fun WorkoutReportSummary(report: WorkoutReport, units: String) {
+    val names = remember(report.exercises) {
+        val byExercise = linkedMapOf<String, String>()
+        val bySet = linkedMapOf<Long, String>()
+        report.exercises.forEach { group -> group.sets.forEach { set ->
+            byExercise.putIfAbsent(set.exerciseId, set.exerciseName)
+            bySet.putIfAbsent(set.id, set.exerciseName)
+        } }
+        byExercise to bySet
+    }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Workout report", style = MaterialTheme.typography.titleLarge)
         Text(if (report.session.completed) "Completed workout" else "Saved partial workout", color = ApexColors.TextSecondary)
@@ -204,7 +213,7 @@ internal fun WorkoutReportSummary(report: WorkoutReport, units: String) {
         Text("Comparable recorded volume", style = MaterialTheme.typography.titleMedium)
         if (report.loadGroups.isEmpty()) Text("No confirmed comparable load sets.", color = ApexColors.TextSecondary)
         report.loadGroups.forEach { group ->
-            val name = report.exercises.flatMap { it.sets }.firstOrNull { it.exerciseId == group.exerciseId }?.exerciseName ?: group.exerciseId
+            val name = names.first[group.exerciseId] ?: group.exerciseId
             Text(name + " · " + group.setup)
             Text(String.format(Locale.getDefault(), "%.1f %s × reps", group.kgReps.toDisplayWeight(units), units) +
                 " · ${group.sets} sets · ${group.basis.label}", style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
@@ -215,7 +224,7 @@ internal fun WorkoutReportSummary(report: WorkoutReport, units: String) {
         Text("Confirmed exact-rep record events", style = MaterialTheme.typography.titleMedium)
         if (report.records.isEmpty()) Text("No confirmed record events attributable to this workout.", color = ApexColors.TextSecondary)
         report.records.forEach { event ->
-            val name = report.exercises.flatMap { it.sets }.firstOrNull { it.id == event.setId }?.exerciseName ?: "Exercise"
+            val name = names.second[event.setId] ?: "Exercise"
             Text("$name · ${event.loadKg.toDisplayWeight(units)} $units × ${event.key.reps}")
             Text("Source set ${event.setId} · ${event.key.setup} · ${event.key.trainingFormat.label}" + if (event.chronologyLimited) " · within-day order unknown" else "",
                 color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
