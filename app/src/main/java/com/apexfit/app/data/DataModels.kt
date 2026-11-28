@@ -14,7 +14,7 @@ import com.apexfit.app.utils.exerciseNameToSlug
 
 @Entity(
     tableName = "body_weights",
-    indices = [Index(value = ["date"])]
+    indices = [Index(value = ["date", "time"])]
 )
 data class WeightEntry(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -310,7 +310,7 @@ data class PersonalRecordWithName(
 
 @Entity(
     tableName = "body_measurements",
-    indices = [Index(value = ["date"]), Index(value = ["bodyPart"])]
+    indices = [Index(value = ["date"]), Index(value = ["bodyPart", "date"])]
 )
 data class BodyMeasurement(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
