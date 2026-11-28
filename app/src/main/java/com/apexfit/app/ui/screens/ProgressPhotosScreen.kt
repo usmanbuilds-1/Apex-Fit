@@ -74,7 +74,7 @@ internal fun ProgressPhotosScreen(onBack: () -> Unit) {
         AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add progress photo") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("A resized copy will be stored privately on this device. It is not included in backup or CSV export.")
+                    Text("A resized copy will be stored privately on this device. It is not included in backup or JSON export.")
                     OutlinedTextField(date, { if (it.length <= 10) date = it }, label = { Text("Photo date YYYY-MM-DD") },
                         singleLine = true)
                     PhotoPose.entries.forEach { choice ->
@@ -160,15 +160,24 @@ internal fun ProgressPhotosScreen(onBack: () -> Unit) {
 
 @Composable
 private fun PrivatePhotoImage(store: ProgressPhotoStore, photo: ProgressPhoto, thumbnail: Boolean, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(null, photo, thumbnail) {
-        if (photo.available) value = try { store.bitmap(photo, thumbnail) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
-    }
-    val image = bitmap
-    Box(modifier.background(ApexColors.BorderSubtle), contentAlignment = Alignment.Center) {
-        if (image != null) Image(image.asImageBitmap(), contentDescription = "Progress photo ${photo.date} ${photo.pose.name.lowercase()}",
-            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else Text(if (photo.available) "Photo unavailable" else "Missing", style = MaterialTheme.typography.labelSmall)
+    BoxWithConstraints(modifier.background(ApexColors.BorderSubtle), contentAlignment = Alignment.Center) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val target = with(density) {
+            val edge = maxOf(maxWidth.value, maxHeight.value)
+            if (edge.isFinite()) (edge.dp.toPx()).toInt().coerceIn(1, 2048) else 2048
+        }
+        // key replaces state immediately when photo/size changes; never show the prior photo.
+        key(photo, thumbnail, target) {
+            val bitmap by produceState<Bitmap?>(null) {
+                if (photo.available) value = try { store.bitmap(photo, thumbnail, target) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            }
+            val image = bitmap
+            val imageBitmap = remember(image) { image?.asImageBitmap() }
+            if (imageBitmap != null) Image(imageBitmap, contentDescription = "Progress photo ${photo.date} ${photo.pose.name.lowercase()}",
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else Text(if (photo.available) "Loading photo or unavailable" else "Missing", style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
