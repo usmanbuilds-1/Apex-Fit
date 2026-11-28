@@ -130,7 +130,11 @@ interface FitnessDao {
     @Query("""
         SELECT a.* FROM schedule_workout_associations a
         JOIN workout_sessions ws ON ws.id = a.sessionId
-        WHERE a.scheduledDate BETWEEN :start AND :end OR ws.date BETWEEN :start AND :end
+        WHERE a.scheduledDate BETWEEN :start AND :end
+        UNION
+        SELECT a.* FROM workout_sessions ws
+        JOIN schedule_workout_associations a ON a.sessionId = ws.id
+        WHERE ws.date BETWEEN :start AND :end
     """)
     fun observeScheduleAssociationsForNutritionWeek(start: String, end: String): Flow<List<RescheduledWorkoutSnapshot>>
 
