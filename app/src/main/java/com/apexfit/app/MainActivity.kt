@@ -65,13 +65,17 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize()
                 ) {
                     val access by com.apexfit.app.utils.LocalResetCoordinator.access.collectAsStateWithLifecycle()
-                    when (access) {
-                        com.apexfit.app.utils.ResetAccess.READY -> ApexFitApp()
+                    val startup by (application as ApexFitApplication).startupState.collectAsStateWithLifecycle()
+                    when {
+                        access == com.apexfit.app.utils.ResetAccess.READY && startup == ApexFitApplication.StartupState.READY -> ApexFitApp()
                         else -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             if (access == com.apexfit.app.utils.ResetAccess.FAILED) {
                                 Text("Local data deletion did not finish. Retry to complete it before using Apex Fit.")
                                 TextButton(onClick = { (application as ApexFitApplication).retryPendingReset() }) { Text("Retry deletion") }
+                            } else if (startup == ApexFitApplication.StartupState.FAILED) {
+                                Text("Local data could not be initialized. Your data has not been reset. Retry to open Apex Fit.")
+                                TextButton(onClick = { (application as ApexFitApplication).retryPendingReset() }) { Text("Retry initialization") }
                             } else {
                                 CircularProgressIndicator()
                                 Spacer(Modifier.height(16.dp))
