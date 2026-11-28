@@ -46,10 +46,10 @@ class ProgressViewModel @Inject constructor(
         val fingerprint = requireNotNull(observation.fingerprint)
         require(observation.setId > 0)
         if (basis != null) require(LoadConfirmations.validSetup(setup) && (observation.loadKg ?: 0.0) > 0)
-        dataStore.confirmSetLoad(observation.setId, basis?.let {
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { dataStore.confirmSetLoad(observation.setId, basis?.let {
             SetLoadConfirmation(observation.setId, fingerprint, it, setup.trim(),
                 freeWeightRepLimit && it == RecordedLoadBasis.TOTAL && observation.reps in 2..5)
-        })
+        }) }
     }
 
     fun observeRepRecords(exerciseId: String, today: java.time.LocalDate): Flow<RepRecordProjection> =
@@ -99,6 +99,7 @@ class ProgressViewModel @Inject constructor(
         }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun createCustomGoal(spec: FitnessGoalSpec) {
+        val generation = LocalResetCoordinator.currentGeneration()
         require(spec.valid())
         val today = java.time.LocalDate.now()
         val end = today.minusDays(1)
@@ -110,11 +111,13 @@ class ProgressViewModel @Inject constructor(
                 dao.observeAllWeightEntries().first() else emptyList()
             CustomFitnessGoals.observations(spec, points, confirmations, emptyList(), weights, start, end)
         }
-        dataStore.insertCustomFitnessGoal(CustomFitnessGoals.create(spec, today, baseline))
+        LocalDataGate.mutate(generation) { dataStore.insertCustomFitnessGoal(CustomFitnessGoals.create(spec, today, baseline)) }
     }
 
-    suspend fun archiveCustomGoal(id: String) = dataStore.archiveCustomFitnessGoal(id)
-    suspend fun deleteCustomGoal(id: String) = dataStore.deleteCustomFitnessGoal(id)
+    suspend fun archiveCustomGoal(id: String) =
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { dataStore.archiveCustomFitnessGoal(id) }
+    suspend fun deleteCustomGoal(id: String) =
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { dataStore.deleteCustomFitnessGoal(id) }
 
     val personalRecords = dao.getPersonalRecordsWithNames()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -140,10 +143,10 @@ class ProgressViewModel @Inject constructor(
         ScheduleMoveStore.candidates(AppDatabase.getDatabase(getApplication()), date, occurrenceId)
 
     suspend fun reserveProspectiveMove(original: java.time.LocalDate, target: java.time.LocalDate, occurrenceId: String) =
-        ScheduleMoveStore.reserve(AppDatabase.getDatabase(getApplication()), original, target, occurrenceId)
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { ScheduleMoveStore.reserve(AppDatabase.getDatabase(getApplication()), original, target, occurrenceId) }
 
     suspend fun cancelProspectiveMove(occurrenceId: String, recordedAt: Long) =
-        ScheduleMoveStore.cancel(AppDatabase.getDatabase(getApplication()), occurrenceId, recordedAt)
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { ScheduleMoveStore.cancel(AppDatabase.getDatabase(getApplication()), occurrenceId, recordedAt) }
 
     fun observeTrainingPeriodReport(period: TrainingReportPeriod, anchor: java.time.LocalDate,
                                     today: java.time.LocalDate): Flow<TrainingPeriodReport> {
@@ -168,7 +171,7 @@ class ProgressViewModel @Inject constructor(
 
     suspend fun setOccurrenceDecision(date: java.time.LocalDate, occurrenceId: String,
                                       decision: OccurrenceDecision?) =
-        AppDatabase.getDatabase(getApplication()).withTransaction {
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { AppDatabase.getDatabase(getApplication()).withTransaction {
             require(date < java.time.LocalDate.now()) { "Only past scheduled workouts can be reviewed" }
             val revision = dao.getScheduleRevisionForDate(date.toString())
             val day = ScheduleLedger.resolve(date, listOfNotNull(revision))
@@ -192,14 +195,16 @@ class ProgressViewModel @Inject constructor(
             }
         }
 
+        }
+
     suspend fun reschedulingCandidates(date: java.time.LocalDate, occurrenceId: String) =
         RescheduledWorkouts.candidates(AppDatabase.getDatabase(getApplication()), date, occurrenceId)
 
     suspend fun linkRescheduledWorkout(date: java.time.LocalDate, occurrenceId: String, sessionId: String) =
-        RescheduledWorkouts.link(AppDatabase.getDatabase(getApplication()), date, occurrenceId, sessionId)
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { RescheduledWorkouts.link(AppDatabase.getDatabase(getApplication()), date, occurrenceId, sessionId) }
 
     suspend fun unlinkRescheduledWorkout(date: java.time.LocalDate, occurrenceId: String) =
-        RescheduledWorkouts.unlink(AppDatabase.getDatabase(getApplication()), date, occurrenceId)
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { RescheduledWorkouts.unlink(AppDatabase.getDatabase(getApplication()), date, occurrenceId) }
 
     val workoutHistory = dao.getSavedTrainingSessionsFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
