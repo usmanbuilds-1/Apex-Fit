@@ -150,7 +150,7 @@ class HomeViewModel @Inject constructor(
     val muscleTargetHistory: Flow<List<MuscleTargetRevision>> = dataStore.muscleTargetHistoryFlow
 
     suspend fun scheduleMuscleTarget(muscle: String, target: Int?, expectedWeek: java.time.LocalDate) =
-        dataStore.scheduleMuscleTarget(muscle, target, expectedWeek)
+        LocalDataGate.mutate(LocalResetCoordinator.currentGeneration()) { dataStore.scheduleMuscleTarget(muscle, target, expectedWeek) }
 
     fun observeMuscleHistory(start: java.time.LocalDate, end: java.time.LocalDate):
         Flow<List<com.apexfit.app.data.RichTrainingSession>> =
