@@ -126,10 +126,20 @@ class ProgressPhotoStore(context: Context) {
             stream.fd.sync()
         }
     }
-    suspend fun bitmap(photo: ProgressPhoto, thumbnail: Boolean): Bitmap? = withContext(Dispatchers.IO) { synchronized(lock) {
-        val file = File(directory(photo), if (thumbnail) "thumb.jpg" else "photo.jpg")
-        if (!file.isFile) null else BitmapFactory.decodeFile(file.path)
-    } }
+    suspend fun bitmap(photo: ProgressPhoto, thumbnail: Boolean, targetLongestEdge: Int? = null): Bitmap? =
+        withContext(Dispatchers.IO) { synchronized(lock) {
+            val file = File(directory(photo), if (thumbnail) "thumb.jpg" else "photo.jpg")
+            if (!file.isFile || com.apexfit.app.utils.LocalResetCoordinator.pending(app)) return@synchronized null
+            val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            if (targetLongestEdge != null) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@synchronized null
+                options.inSampleSize = com.apexfit.app.utils.PhotoDecodeSizing.sampleForDisplay(
+                    bounds.outWidth, bounds.outHeight, targetLongestEdge.coerceIn(1, MAX_DIMENSION))
+            }
+            BitmapFactory.decodeFile(file.path, options)
+        } }
     suspend fun delete(photo: ProgressPhoto) = withContext(Dispatchers.IO) { synchronized(lock) {
         val dir = directory(photo)
         if (dir.exists()) {
