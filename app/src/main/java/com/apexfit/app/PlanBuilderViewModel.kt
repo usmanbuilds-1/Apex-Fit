@@ -313,7 +313,9 @@ class PlanBuilderViewModel @Inject constructor(
         plan: WorkoutPlan,
         sessions: List<PlanSession>,
         exercises: List<PlanExercise>
-    ) = repository.updateWorkoutPlan(plan, sessions, exercises)
+    ) = com.apexfit.app.utils.LocalDataGate.mutate(com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()) {
+        repository.updateWorkoutPlan(plan, sessions, exercises)
+    }
 
     fun activatePlan(planId: Long): kotlinx.coroutines.Job = viewModelScope.launch {
         // AUDIT FIX (BUG-V4-009): wrap in a transaction so deactivate + activate
