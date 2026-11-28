@@ -251,6 +251,8 @@ class ProgressViewModel @Inject constructor(
     }
 
     fun logBodyMeasurement(bodyPart: String, value: Double, unit: String, date: String = getTodayDateString()) {
+        if (!value.isFinite() || runCatching { java.time.LocalDate.parse(date) <= java.time.LocalDate.now() }.getOrDefault(false).not()) return
+        val generation = LocalResetCoordinator.currentGeneration()
         val safeValue = value.coerceIn(0.0, 500.0)
         val safePart  = bodyPart.trim().take(50).ifEmpty { "Unknown" }
         viewModelScope.launch {
@@ -260,20 +262,24 @@ class ProgressViewModel @Inject constructor(
             } else {
                 safeValue
             }
-            dao.insertBodyMeasurement(
+            try { LocalDataGate.mutate(generation) { dao.insertBodyMeasurement(
                 BodyMeasurement(
                     bodyPart = safePart,
                     value = valueInCm,
                     unit = "cm",
                     date = date
                 )
-            )
+            ) } } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("ProgressViewModel", "Measurement save rejected") }
         }
     }
 
     fun deleteBodyMeasurement(id: Long) {
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
-            dao.deleteBodyMeasurement(id)
+            try { LocalDataGate.mutate(generation) { dao.deleteBodyMeasurement(id) } }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("ProgressViewModel", "Measurement deletion rejected") }
         }
     }
 
