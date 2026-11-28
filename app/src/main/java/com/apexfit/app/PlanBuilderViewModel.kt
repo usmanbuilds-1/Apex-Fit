@@ -317,7 +317,10 @@ class PlanBuilderViewModel @Inject constructor(
         repository.updateWorkoutPlan(plan, sessions, exercises)
     }
 
-    fun activatePlan(planId: Long): kotlinx.coroutines.Job = viewModelScope.launch {
+    fun activatePlan(planId: Long): kotlinx.coroutines.Job {
+        val generation = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()
+        return viewModelScope.launch {
+        try { com.apexfit.app.utils.LocalDataGate.mutate(generation) {
         // AUDIT FIX (BUG-V4-009): wrap in a transaction so deactivate + activate
         // are atomic — a crash between the two calls cannot leave all plans inactive.
         db.withTransaction {
@@ -326,6 +329,11 @@ class PlanBuilderViewModel @Inject constructor(
             dao.initializeCycleAnchor(planId, com.apexfit.app.utils.WorkoutSchedule.monday(java.time.LocalDate.now()).toString())
             dao.activatePlan(planId)
             com.apexfit.app.utils.ScheduleLedger.capture(db)
+        }
+    }
+
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { android.util.Log.w("PlanBuilderViewModel", "Plan activation rejected") }
         }
     }
 
