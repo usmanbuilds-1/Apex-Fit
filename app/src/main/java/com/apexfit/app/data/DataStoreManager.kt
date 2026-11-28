@@ -63,6 +63,15 @@ class DataStoreManager(context: Context) {
         val PLAN_EXERCISES_CANONICALIZED_KEY = booleanPreferencesKey("plan_exercises_canonicalized_v1")
     }
 
+    internal data class StartupFlags(val seedVersion: Int, val weightsNormalized: Boolean,
+                                     val setsCanonicalized: Boolean, val plansCanonicalized: Boolean)
+
+    internal suspend fun startupFlags(): StartupFlags {
+        val p = context.dataStore.data.first()
+        return StartupFlags(p[EXERCISE_SEED_VERSION_KEY] ?: 0, p[WEIGHTS_NORMALIZED_KEY] ?: false,
+            p[EXERCISE_SETS_CANONICALIZED_KEY] ?: false, p[PLAN_EXERCISES_CANONICALIZED_KEY] ?: false)
+    }
+
     val weightsNormalizedFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[WEIGHTS_NORMALIZED_KEY] ?: false
     }.distinctUntilChanged()
