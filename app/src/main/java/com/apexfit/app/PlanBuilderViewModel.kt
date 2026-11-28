@@ -132,7 +132,10 @@ class PlanBuilderViewModel @Inject constructor(
         planBuilderExercises.value = planBuilderExercises.value + exercise
     }
 
-    fun addCustomExercise(planExercise: PlanExercise): kotlinx.coroutines.Job = viewModelScope.launch {
+    fun addCustomExercise(planExercise: PlanExercise): kotlinx.coroutines.Job {
+        val generation = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()
+        return viewModelScope.launch {
+            try { com.apexfit.app.utils.LocalDataGate.mutate(generation) { db.withTransaction {
         val slug = com.apexfit.app.utils.exerciseNameToSlug(planExercise.name)
         val existing = dao.getExerciseById(slug)
         if (existing == null) {
@@ -153,16 +156,20 @@ class PlanBuilderViewModel @Inject constructor(
             dao.insertExerciseMetadata(ExerciseMetadata(exerciseId = slug))
         }
         addExercise(planExercise)
+            } } } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("PlanBuilderViewModel", "Custom exercise save rejected") }
+        }
     }
 
     fun updateExercise(exercise: PlanExercise) {
         planBuilderExercises.value = planBuilderExercises.value.map { if (it.id == exercise.id) exercise else it }
     }
 
-    suspend fun substituteScheduledExercise(original: PlanExercise, replacement: Exercise): Boolean =
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
+    suspend fun substituteScheduledExercise(original: PlanExercise, replacement: Exercise): Boolean {
+        val generation = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
             try {
-                db.withTransaction {
+                com.apexfit.app.utils.LocalDataGate.mutate(generation) { db.withTransaction {
                     val current = dao.getExercisesForSession(original.planSessionId)
                         .firstOrNull { it.id == original.id && it.exerciseId == original.exerciseId }
                         ?: return@withTransaction false
@@ -181,7 +188,7 @@ class PlanBuilderViewModel @Inject constructor(
                         dao.updatePlanSession(session.copy(focus = focus))
                     }
                     true
-                }
+                } }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -189,6 +196,8 @@ class PlanBuilderViewModel @Inject constructor(
                 false
             }
         }
+
+    }
 
     fun configurePermanentGroup(sessionId: Long, expectedIds: List<Long>, key: String,
                                 memberIds: List<Long>, transition: Int, round: Int): Boolean {
