@@ -18,9 +18,10 @@ object TdeeEngine {
         biologicalSex: String = "male",
         weeklyWorkouts: Int = 4,
         fallbackWeightKg: Double = com.apexfit.app.UserDefaults.WEIGHT_KG,
-        nutritionConfirmations: Map<String, String> = emptyMap()
+        nutritionConfirmations: Map<String, String> = emptyMap(),
+        asOf: java.time.LocalDate = java.time.LocalDate.now()
     ): TDEEResult {
-        val today = getCurrentDate()
+        val today = asOf.toString()
         // Use the same as-of date for both fallback and adaptive estimates.
         val eligibleWeights = weightLog.filter { it.date <= today && BodyWeightHistory.valid(it) }
         val latestWeight = BodyWeightHistory.latest(eligibleWeights)
@@ -46,7 +47,7 @@ object TdeeEngine {
         }
         val fallbackTdee = (bmrBaseline * activityMultiplier).roundToInt()
 
-        val cutoff = getWindowStartDate(windowDays)
+        val cutoff = asOf.minusDays((windowDays.coerceAtLeast(1) - 1).toLong()).toString()
         val recentWeight = eligibleWeights
             .filter { it.date >= cutoff }
             .sortedWith(BodyWeightHistory.chronological)
