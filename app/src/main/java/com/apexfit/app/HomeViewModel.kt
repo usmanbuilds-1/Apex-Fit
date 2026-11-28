@@ -1,6 +1,8 @@
 @file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 package com.apexfit.app
 
+import com.apexfit.app.utils.LocalDataGate
+import com.apexfit.app.utils.LocalResetCoordinator
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -247,10 +249,11 @@ class HomeViewModel @Inject constructor(
 
     private fun saveWeightAction(action: suspend () -> Unit): kotlinx.coroutines.Job? {
         if (!_isLoggingWeight.compareAndSet(false, true)) return null
+        val generation = LocalResetCoordinator.currentGeneration()
         return viewModelScope.launch {
             try {
                 _weightLogError.value = null
-                action()
+                LocalDataGate.mutate(generation) { action() }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: IllegalArgumentException) {
@@ -278,11 +281,12 @@ class HomeViewModel @Inject constructor(
             check(repository.editWeightEntry(id, canonicalWeight(weight, preferredUnit))) { "Weight no longer exists" }
         }
 
-    fun deleteWeightById(id: Long): kotlinx.coroutines.Job =
-        viewModelScope.launch {
+    fun deleteWeightById(id: Long): kotlinx.coroutines.Job {
+        val generation = LocalResetCoordinator.currentGeneration()
+        return viewModelScope.launch {
             try {
                 _weightLogError.value = null
-                repository.removeWeightEntry(id)
+                LocalDataGate.mutate(generation) { repository.removeWeightEntry(id) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -290,6 +294,8 @@ class HomeViewModel @Inject constructor(
             }
         }
 
+
+    }
 
     private val _isExporting = MutableStateFlow(false)
     val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
