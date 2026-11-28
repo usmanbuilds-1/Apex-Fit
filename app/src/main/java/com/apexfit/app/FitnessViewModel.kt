@@ -141,8 +141,17 @@ class FitnessViewModel @Inject constructor(
         }
     }
 
-    fun updateWeeklyWorkouts(n: Int) {
+    private fun launchProfileMutation(block: suspend () -> Unit) {
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
+            try { LocalDataGate.mutate(generation, block) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("FitnessViewModel", "Profile update rejected") }
+        }
+    }
+
+    fun updateWeeklyWorkouts(n: Int) {
+        launchProfileMutation {
             dataStore.saveWeeklyWorkouts(n)
         }
     }
@@ -152,7 +161,7 @@ class FitnessViewModel @Inject constructor(
         val validAge       = age.coerceIn(AppConstants.MIN_AGE, AppConstants.MAX_AGE)
         val validGoal      = if (userGoal in listOf("Gain Muscle", "Lose Fat", "Maintain", "Recomposition")) userGoal else "Maintain"
         val validName      = name.trim().take(AppConstants.MAX_NAME_LENGTH).ifEmpty { "Athlete" }
-        viewModelScope.launch {
+        launchProfileMutation {
             dataStore.saveUsername(validName)
             dataStore.saveGoal(validGoal)
             dataStore.saveUnits(targetUnit)
@@ -162,19 +171,19 @@ class FitnessViewModel @Inject constructor(
     }
 
     fun setManualCalorieTarget(manual: Boolean, calories: Int) {
-        viewModelScope.launch {
+        launchProfileMutation {
             dataStore.saveCalorieTargets(manual, calories)
         }
     }
 
     fun setPreferredUnits(targetUnits: String) {
-        viewModelScope.launch {
+        launchProfileMutation {
             dataStore.saveUnits(targetUnits)
         }
     }
 
     fun setGoalWeight(value: Double, preferredUnit: String = "kg") {
-        viewModelScope.launch {
+        launchProfileMutation {
             val valueKg = if (preferredUnit.lowercase() in listOf("lb", "lbs")) value / AppConstants.KG_TO_LBS else value
             dataStore.saveGoalWeight(valueKg)
         }
@@ -182,7 +191,7 @@ class FitnessViewModel @Inject constructor(
 
     fun setProfileWeights(current: Double, goal: Double, preferredUnit: String) {
         val divisor = if (preferredUnit.lowercase() in listOf("lb", "lbs")) AppConstants.KG_TO_LBS else 1.0
-        viewModelScope.launch { dataStore.saveGoalWeight(goal / divisor) }
+        launchProfileMutation { dataStore.saveGoalWeight(goal / divisor) }
     }
 
     suspend fun saveSettings(
