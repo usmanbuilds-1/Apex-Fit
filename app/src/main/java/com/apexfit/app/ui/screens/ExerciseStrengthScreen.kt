@@ -1,7 +1,9 @@
 package com.apexfit.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Path
+import com.apexfit.app.utils.HistoryPage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -284,18 +286,11 @@ internal fun StrengthHistorySummary(points: List<StrengthSessionPoint>, units: S
             val max = daily.maxOf { it.second }
             val span = (max - min).coerceAtLeast(0.1)
             val days = ChronoUnit.DAYS.between(daily.first().first, daily.last().first).coerceAtLeast(1)
-            Canvas(Modifier.fillMaxWidth().height(112.dp).semantics {
+            CachedStrengthChart(daily, min, span, days, Modifier.fillMaxWidth().height(112.dp).semantics {
                 contentDescription = if (metric == 0)
                     "Recorded load by date. First ${daily.first().second.toDisplayWeight(units)} $units, last ${daily.last().second.toDisplayWeight(units)} $units. Full session values below."
                 else "Repetitions by date. First ${daily.first().second.toInt()}, last ${daily.last().second.toInt()}. Full session values below."
-            }) {
-                val plotted = daily.map { (date, load) ->
-                    Offset(size.width * (0.03f + 0.94f * ChronoUnit.DAYS.between(daily.first().first, date).toFloat() / days.toFloat()),
-                        size.height * (0.85f - 0.70f * ((load - min) / span).toFloat()))
-                }
-                plotted.zipWithNext().forEach { (a, b) -> drawLine(ApexColors.Primary, a, b, strokeWidth = 2.dp.toPx()) }
-                plotted.forEach { drawCircle(ApexColors.Primary, radius = 3.dp.toPx(), center = it) }
-            }
+            })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(DateTimeUtils.formatDateForDisplay(daily.first().first.toString()), style = MaterialTheme.typography.labelSmall)
                 Text(DateTimeUtils.formatDateForDisplay(daily.last().first.toString()), style = MaterialTheme.typography.labelSmall)
@@ -341,6 +336,9 @@ private fun StrengthSessionRow(
 @Composable
 internal fun RepRecordsPanel(projection: RepRecordProjection, units: String) {
     var showHistory by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val rows = remember(projection, showHistory) { if (showHistory) projection.events.sortedByDescending { it.date } else projection.best }
+    val actualPage = HistoryPage.clamp(page, rows.size)
     var source by remember { mutableStateOf<RepRecordEvent?>(null) }
     source?.let { event ->
         AlertDialog(onDismissRequest = { source = null }, title = { Text("Source set") },
@@ -363,10 +361,10 @@ internal fun RepRecordsPanel(projection: RepRecordProjection, units: String) {
         if (projection.best.isEmpty()) Text("Confirm a saved set's load setup below to start building comparable records.",
             color = ApexColors.TextSecondary)
         else {
-            TextButton(onClick = { showHistory = !showHistory }) {
+            TextButton(onClick = { showHistory = !showHistory; page = 0 }) {
                 Text(if (showHistory) "Show current records" else "Show record history")
             }
-            val visible = if (showHistory) projection.events.sortedByDescending { it.date } else projection.best
+            val visible = remember(rows, actualPage) { HistoryPage.rows(rows, actualPage) }
             visible.forEach { event ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { source = event },
                     verticalAlignment = Alignment.CenterVertically) {
@@ -378,6 +376,7 @@ internal fun RepRecordsPanel(projection: RepRecordProjection, units: String) {
                     Text(DateTimeUtils.formatDateForDisplay(event.date.toString()), style = MaterialTheme.typography.labelSmall)
                 }
             }
+            HistoryPager(actualPage, rows.size) { page = it }
         }
     }
 }
@@ -386,11 +385,13 @@ internal fun RepRecordsPanel(projection: RepRecordProjection, units: String) {
 @Composable
 internal fun EstimatedStrengthPanel(points: List<EstimatedStrengthPoint>, units: String) {
     var showAll by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
     var selectedSetup by rememberSaveable { mutableStateOf<String?>(null) }
     fun seriesKey(point: EstimatedStrengthPoint) = point.trainingFormat.name + "|" + point.setup
     val setups = remember(points) { points.map { seriesKey(it) }.distinct().sorted() }
     val activeSetup = selectedSetup?.takeIf { it in setups } ?: setups.firstOrNull()
     val series = remember(points, activeSetup) { points.filter { seriesKey(it) == activeSetup } }
+    val actualPage = HistoryPage.clamp(page, series.size)
     fun seriesLabel(key: String): String = key.substringAfter('|') + " · " +
         com.apexfit.app.utils.TrainingFormat.valueOf(key.substringBefore('|')).label
     val daily = remember(series) {
@@ -409,8 +410,8 @@ internal fun EstimatedStrengthPanel(points: List<EstimatedStrengthPoint>, units:
             if (setups.size > 1) {
                 Text("Compare within the same setup and session format; rest and exercise order can still differ.", style = MaterialTheme.typography.bodySmall)
                 setups.forEach { setup ->
-                    Row(Modifier.fillMaxWidth().clickable { selectedSetup = setup }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = setup == activeSetup, onClick = { selectedSetup = setup })
+                    Row(Modifier.fillMaxWidth().clickable { selectedSetup = setup; page = 0 }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = setup == activeSetup, onClick = { selectedSetup = setup; page = 0 })
                         Text(seriesLabel(setup))
                     }
                 }
@@ -434,19 +435,15 @@ internal fun EstimatedStrengthPanel(points: List<EstimatedStrengthPoint>, units:
                 val low = daily.minOf { it.estimated1RmKg }
                 val span = (daily.maxOf { it.estimated1RmKg } - low).coerceAtLeast(0.1)
                 val elapsed = ChronoUnit.DAYS.between(daily.first().date, daily.last().date).coerceAtLeast(1)
-                Canvas(Modifier.fillMaxWidth().height(90.dp).semantics {
+                val plotted = remember(daily) { daily.map { it.date to it.estimated1RmKg } }
+                CachedStrengthChart(plotted, low, span, elapsed, Modifier.fillMaxWidth().height(90.dp).semantics {
                     contentDescription = "Highest daily estimated one rep max for the selected setup, ${daily.size} dates. Source sets below."
-                }) {
-                    val plotted = daily.map { p ->
-                        Offset(size.width * (0.03f + 0.94f * ChronoUnit.DAYS.between(daily.first().date, p.date).toFloat() / elapsed.toFloat()),
-                            size.height * (0.85f - 0.70f * ((p.estimated1RmKg - low) / span).toFloat()))
-                    }
-                    plotted.zipWithNext().forEach { (a, b) -> drawLine(ApexColors.Primary, a, b, strokeWidth = 2.dp.toPx()) }
-                    plotted.forEach { drawCircle(ApexColors.Primary, radius = 3.dp.toPx(), center = it) }
-                }
+                })
             }
-            TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Show recent estimates" else "Show all source sets") }
-            val visible = series.asReversed().let { if (showAll) it else it.take(3) }
+            TextButton(onClick = { showAll = !showAll; page = 0 }) { Text(if (showAll) "Show recent estimates" else "Browse all source sets") }
+            val visible = remember(series, showAll, actualPage) {
+                if (showAll) HistoryPage.rows(series.asReversed(), actualPage) else series.asReversed().take(3)
+            }
             visible.forEach { point ->
                 HorizontalDivider(color = ApexColors.BorderSubtle)
                 Text(DateTimeUtils.formatDateForDisplay(point.date.toString()) + " · " +
@@ -456,6 +453,42 @@ internal fun EstimatedStrengthPanel(points: List<EstimatedStrengthPoint>, units:
                     style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
                 Text("Source set ${point.setId}", style = MaterialTheme.typography.labelSmall, color = ApexColors.TextSecondary)
             }
+            if (showAll) HistoryPager(actualPage, series.size) { page = it }
         }
     }
+}
+
+@Composable
+private fun HistoryPager(page: Int, total: Int, onPage: (Int) -> Unit) {
+    val count = HistoryPage.count(total)
+    if (count <= 1) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = { onPage(page - 1) }, enabled = page > 0) { Text("Previous") }
+        Text("${page + 1} / $count", style = MaterialTheme.typography.labelMedium)
+        TextButton(onClick = { onPage(page + 1) }, enabled = page + 1 < count) { Text("Next") }
+    }
+}
+
+@Composable
+private fun CachedStrengthChart(points: List<Pair<LocalDate, Double>>, low: Double, span: Double,
+                                days: Long, modifier: Modifier) {
+    val color = ApexColors.Primary
+    Spacer(modifier.drawWithCache {
+        val origin = points.first().first
+        val plotted = points.map { (date, value) ->
+            Offset(size.width * (0.03f + 0.94f * ChronoUnit.DAYS.between(origin, date).toFloat() / days.toFloat()),
+                size.height * (0.85f - 0.70f * ((value - low) / span).toFloat()))
+        }
+        val path = Path().apply {
+            moveTo(plotted.first().x, plotted.first().y)
+            for (i in 1 until plotted.size) lineTo(plotted[i].x, plotted[i].y)
+        }
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+        val radius = 3.dp.toPx()
+        onDrawBehind {
+            drawPath(path, color, style = stroke)
+            plotted.forEach { drawCircle(color, radius, it) }
+        }
+    })
 }
