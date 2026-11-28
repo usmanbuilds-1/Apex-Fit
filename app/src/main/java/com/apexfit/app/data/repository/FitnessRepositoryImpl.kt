@@ -14,6 +14,8 @@ import com.apexfit.app.ui.models.UiComplianceResult
 import com.apexfit.app.ui.models.UiSessionReadiness
 import com.apexfit.app.ui.models.toUi
 import com.apexfit.app.utils.BodyWeightHistory
+import com.apexfit.app.utils.DatedInput
+import com.apexfit.app.utils.NutritionDateAlignment
 import com.apexfit.app.utils.AlgorithmEngine
 import com.apexfit.app.utils.WorkoutSchedule
 import com.apexfit.app.utils.ComplianceEngine
@@ -233,17 +235,21 @@ class FitnessRepositoryImpl @Inject constructor(
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override val sharedTargetsFlow: Flow<NutritionTargets> by lazy {
-        val weightFlow = dao.getWeightEntriesSinceFlow(getWindowStartDate(90))
-            .flowOn(Dispatchers.IO)
-        val completedTodayFlow: Flow<Int> = todayDateFlow
-            .flatMapLatest { date -> dao.getCompletedSessionCountFlow(date) }
-            .distinctUntilChanged()
-
+        val weightFlow = todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            dao.getWeightEntriesSinceFlow(day.minusDays(89).toString()).map { DatedInput(day, it) }
+        }.distinctUntilChanged()
+        val completedTodayFlow = todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            dao.getCompletedSessionCountFlow(date).map { DatedInput(day, it) }
+        }.distinctUntilChanged()
         val weekProjection = todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
             getTrainingFrequencyFlow().flatMapLatest { fallback ->
-                com.apexfit.app.utils.WeeklyNutritionSchedule.observe(dao, LocalDate.parse(date), fallback)
+                com.apexfit.app.utils.WeeklyNutritionSchedule.observe(dao, day, fallback)
+                    .map { DatedInput(day, it) }
             }
-        }
+        }.distinctUntilChanged()
         @Suppress("UNCHECKED_CAST")
         combine(
             dataStore.calorieTargetManualFlow,
@@ -263,8 +269,9 @@ class FitnessRepositoryImpl @Inject constructor(
             val manualCals          = values[1] as Int
             val goal                = values[2] as String
             @Suppress("UNCHECKED_CAST")
-            val weights             = values[3] as List<WeightEntry>
-            val completedTodayCount = values[4] as Int
+            val datedWeights        = values[3] as DatedInput<List<WeightEntry>>
+            @Suppress("UNCHECKED_CAST")
+            val datedCompleted      = values[4] as DatedInput<Int>
             val choice              = values[5] as com.apexfit.app.utils.TodayWorkoutChoice
             val bio                 = values[6] as BioProfile
             @Suppress("UNCHECKED_CAST")
@@ -273,7 +280,13 @@ class FitnessRepositoryImpl @Inject constructor(
             val currentWeekFrequency = values[9] as Int
             @Suppress("UNCHECKED_CAST")
             val confirmations = values[10] as Map<String, String>
-            val projectedWeek = values[11] as com.apexfit.app.utils.WeeklyNutritionProjection?
+            @Suppress("UNCHECKED_CAST")
+            val datedProjection = values[11] as DatedInput<com.apexfit.app.utils.WeeklyNutritionProjection?>
+            val localDate = LocalDate.parse(todayDate)
+            if (!NutritionDateAlignment.aligned(localDate, choice, datedWeights, datedCompleted, datedProjection)) return@combine null
+            val weights = datedWeights.value
+            val completedTodayCount = datedCompleted.value
+            val projectedWeek = datedProjection.value
 
             val latestWeight = BodyWeightHistory.latest(weights.filter { it.date <= todayDate })?.weight
                 ?: bio.currentWeightKg
@@ -288,7 +301,8 @@ class FitnessRepositoryImpl @Inject constructor(
                     biologicalSex  = bio.biologicalSex,
                     weeklyWorkouts = bio.weeklyWorkouts,
                     fallbackWeightKg = latestWeight,
-                    nutritionConfirmations = confirmations
+                    nutritionConfirmations = confirmations,
+                    asOf = localDate
                 )
                 TdeeEngine.suggestCaloricTarget(
                     tdee            = tdeeResult.tdee ?: com.apexfit.app.UserDefaults.CALORIES,
@@ -313,7 +327,6 @@ class FitnessRepositoryImpl @Inject constructor(
             val isTodayTraining = com.apexfit.app.utils.ScheduleConsumerPolicy.isTrainingDay(
                 LocalDate.parse(todayDate), choice, completedTodayCount)
 
-            val localDate = LocalDate.parse(todayDate)
             val applicable = projectedWeek?.takeIf { it.monday == WorkoutSchedule.monday(localDate) }
             if (applicable != null) {
                 // A fresher actual completion can establish training; do not discard verified
@@ -337,7 +350,8 @@ class FitnessRepositoryImpl @Inject constructor(
             )
         }.combine(dataStore.hasBodyDetailsFlow) { targets, ready ->
             if (ready) targets else NutritionTargets(0, 0, 0, 0)
-        }.debounce(300L).flowOn(Dispatchers.IO).shareIn(appScope, SharingStarted.WhileSubscribed(5_000), 1)
+        }.filterNotNull().debounce(300L).distinctUntilChanged().flowOn(Dispatchers.IO)
+            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
     }
 
     override val todayWorkoutChoiceFlow: StateFlow<com.apexfit.app.utils.TodayWorkoutChoice?> by lazy {
