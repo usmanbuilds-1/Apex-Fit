@@ -734,10 +734,41 @@ class MigrationTest {
     }
 
     @Test
-    fun migrateAll8To38() {
+    fun migrate38To39ReplacesIndexesWithoutLosingMeasurementsOrTieOrder() {
+        val old = helper.createDatabase(TEST_DB, 38)
+        old.execSQL("INSERT INTO body_weights (id,date,time,weight,unit) VALUES (1,'2026-11-20','08:00',60,'kg'),(2,'2026-11-20','08:00',61,'kg'),(3,'2026-11-20','20:00',62,'kg'),(4,'2026-11-21','08:00',63,'kg')")
+        old.execSQL("INSERT INTO body_measurements (id,bodyPart,value,unit,date) VALUES (1,'Chest',90,'cm','2026-11-21'),(2,'Chest',89,'cm','2026-11-20'),(3,'Chest',91,'cm','2026-11-21'),(4,'Waist',75,'cm','2026-11-20')")
+        old.close()
+        val migrated = helper.runMigrationsAndValidate(TEST_DB, 39, true, AppDatabase.MIGRATION_38_39)
+        migrated.query("SELECT id,weight FROM body_weights WHERE date >= '2026-11-20' ORDER BY date DESC,time DESC,id DESC").use {
+            val ids = mutableListOf<Long>()
+            val weights = mutableListOf<Double>()
+            while (it.moveToNext()) { ids += it.getLong(0); weights += it.getDouble(1) }
+            assertEquals(listOf(4L,3L,2L,1L), ids)
+            assertEquals(listOf(63.0,62.0,61.0,60.0), weights)
+        }
+        migrated.query("SELECT id FROM body_measurements WHERE bodyPart='Chest' ORDER BY date ASC,id ASC").use {
+            val ids = mutableListOf<Long>()
+            while (it.moveToNext()) ids += it.getLong(0)
+            assertEquals(listOf(2L,1L,3L), ids)
+        }
+        for ((table, expected) in listOf("body_weights" to setOf("index_body_weights_date_time"),
+            "body_measurements" to setOf("index_body_measurements_date", "index_body_measurements_bodyPart_date"))) {
+            migrated.query("PRAGMA index_list($table)").use {
+                val names = mutableSetOf<String>()
+                while (it.moveToNext()) names += it.getString(1)
+                assertEquals(expected, names)
+            }
+        }
+        migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+        migrated.close()
+    }
+
+    @Test
+    fun migrateAll8To39() {
         helper.createDatabase(TEST_DB, 8).close()
         helper.runMigrationsAndValidate(
-            TEST_DB, 38, true,
+            TEST_DB, 39, true,
             AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10,
             AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12,
             AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14,
@@ -747,7 +778,7 @@ class MigrationTest {
             AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22,
             AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24,
             AppDatabase.MIGRATION_24_25, AppDatabase.MIGRATION_25_26,
-            AppDatabase.MIGRATION_26_27, AppDatabase.MIGRATION_27_28, AppDatabase.MIGRATION_28_29, AppDatabase.MIGRATION_29_30, AppDatabase.MIGRATION_30_31, AppDatabase.MIGRATION_31_32, AppDatabase.MIGRATION_32_33, AppDatabase.MIGRATION_33_34, AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37, AppDatabase.MIGRATION_37_38
+            AppDatabase.MIGRATION_26_27, AppDatabase.MIGRATION_27_28, AppDatabase.MIGRATION_28_29, AppDatabase.MIGRATION_29_30, AppDatabase.MIGRATION_30_31, AppDatabase.MIGRATION_31_32, AppDatabase.MIGRATION_32_33, AppDatabase.MIGRATION_33_34, AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37, AppDatabase.MIGRATION_37_38, AppDatabase.MIGRATION_38_39
         ).close()
     }
 }
