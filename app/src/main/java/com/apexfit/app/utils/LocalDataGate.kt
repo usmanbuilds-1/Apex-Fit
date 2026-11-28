@@ -7,4 +7,12 @@ import kotlinx.coroutines.sync.withLock
 internal object LocalDataGate {
     private val mutex = Mutex()
     suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
+
+    /** Capture at the action boundary, not when the queued coroutine eventually runs. */
+    suspend fun <T> mutate(generation: Long, block: suspend () -> T): T = exclusive {
+        check(generation == LocalResetCoordinator.currentGeneration() &&
+            LocalResetCoordinator.access.value == ResetAccess.READY) { "Local data changed; retry the action" }
+        block()
+    }
+
 }
