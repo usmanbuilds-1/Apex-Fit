@@ -10,9 +10,11 @@ internal object LocalDataGate {
 
     /** Capture at the action boundary, not when the queued coroutine eventually runs. */
     suspend fun <T> mutate(generation: Long, block: suspend () -> T): T = exclusive {
-        check(generation == LocalResetCoordinator.currentGeneration() &&
-            LocalResetCoordinator.access.value == ResetAccess.READY) { "Local data changed; retry the action" }
+        check(permitsMutation(generation, LocalResetCoordinator.currentGeneration(), LocalResetCoordinator.access.value)) { "Local data changed; retry the action" }
         block()
     }
+
+    internal fun permitsMutation(expected: Long, current: Long, access: ResetAccess): Boolean =
+        expected == current && access == ResetAccess.READY
 
 }
