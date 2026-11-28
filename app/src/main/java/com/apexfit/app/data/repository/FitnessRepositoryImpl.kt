@@ -629,15 +629,13 @@ class FitnessRepositoryImpl @Inject constructor(
         return dataStore.goalFlow
     }
 
-    private val currentWeightShared: Flow<Double> by lazy {
-        combine(dao.observeAllWeightEntries().distinctUntilChanged(), dataStore.weightBaselineFlow, todayDateFlow) { entries, fallback, today ->
+    // Fresh subscribers (including first() after a mutation) must read Room, not a replay cache.
+    override fun getCurrentWeightFlow(): Flow<Double> =
+        combine(dao.observeAllWeightEntries().distinctUntilChanged(), dataStore.weightBaselineFlow,
+            com.apexfit.app.utils.DateTimeUtils.todayDateFlow()) { entries, fallback, today ->
             BodyWeightHistory.latest(entries.filter { it.date <= today })?.weight
                 ?: fallback ?: com.apexfit.app.UserDefaults.WEIGHT_KG
         }.distinctUntilChanged().flowOn(Dispatchers.Default)
-            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), replay = 1)
-    }
-
-    override fun getCurrentWeightFlow(): Flow<Double> = currentWeightShared
 
     override suspend fun scanAndSaveWeeklyPatterns() {
         val cutoffDate = getWindowStartDate(90)
