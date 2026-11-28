@@ -1,6 +1,8 @@
 @file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 package com.apexfit.app
 
+import com.apexfit.app.utils.LocalDataGate
+import com.apexfit.app.utils.LocalResetCoordinator
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -97,9 +99,10 @@ class FitnessViewModel @Inject constructor(
         if (_onboardingSaving.value) return
         _onboardingSaving.value = true
         _onboardingError.value = null
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
             try {
-                dataStore.saveTrainingSetup(profile)
+                LocalDataGate.mutate(generation) { dataStore.saveTrainingSetup(profile) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -116,15 +119,16 @@ class FitnessViewModel @Inject constructor(
         _onboardingError.value = profile.validationError()
         if (_onboardingError.value != null) return
         _onboardingSaving.value = true
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                LocalDataGate.mutate(generation) { withContext(Dispatchers.IO) {
                     if (dao.getAllExercises().isEmpty()) {
                         com.apexfit.app.utils.SeedService.seed(getApplication())
                     }
                     com.apexfit.app.utils.StarterPlanBuilder.createIfNeeded(db, profile)
                     dataStore.saveOnboardingProfile(profile)
-                }
+                } }
                 onSuccess()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -186,12 +190,13 @@ class FitnessViewModel @Inject constructor(
         age: Int, sex: String, currentWeight: Double, goalWeight: Double,
         manualCalories: Boolean, calories: Int
     ) {
+        val generation = LocalResetCoordinator.currentGeneration()
         val divisor = if (units.lowercase() in listOf("lb", "lbs")) AppConstants.KG_TO_LBS else 1.0
-        dataStore.saveSettingsProfile(
+        LocalDataGate.mutate(generation) { dataStore.saveSettingsProfile(
             name.trim().take(AppConstants.MAX_NAME_LENGTH), goal, units, equipment,
             height, age, sex, currentWeight / divisor, goalWeight / divisor,
             manualCalories, if (manualCalories) calories else 0
-        )
+        ) }
     }
 
     // Database wipes CTA
