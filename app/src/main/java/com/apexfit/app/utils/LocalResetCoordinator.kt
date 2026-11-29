@@ -49,8 +49,16 @@ internal object LocalResetCoordinator {
     val access = _access.asStateFlow()
     private val generation = java.util.concurrent.atomic.AtomicLong(0L)
     fun currentGeneration(): Long = generation.get()
+    // Saved ActivityResult state can survive a process restart. A process nonce
+    // prevents an old picker token from matching a newly initialized counter.
+    private val processNonce = java.util.UUID.randomUUID().toString()
+    fun pickerToken(): String = "$processNonce:${currentGeneration()}"
+    fun pickerGeneration(token: String?): Long? {
+        val current = currentGeneration()
+        return current.takeIf { token == "$processNonce:$current" && _access.value == ResetAccess.READY }
+    }
     fun permits(context: Context, expectedGeneration: Long): Boolean =
-        !pending(context) && generation.get() == expectedGeneration
+        !pending(context) && generation.get() == expectedGeneration && _access.value == ResetAccess.READY
     private fun marker(context: Context) = ResetMarker(context.noBackupFilesDir)
     fun pending(context: Context): Boolean = marker(context).pending()
     fun readyForTests() { _access.value = ResetAccess.READY }
@@ -77,7 +85,9 @@ internal object LocalResetCoordinator {
                 marker.complete()
             }
             _access.value = ResetAccess.READY
-            CoachingScheduler.schedule6AmDailyCoachingTask(app)
+            try { CoachingScheduler.schedule6AmDailyCoachingTask(app) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("LocalResetCoordinator", "Reset complete; coaching scheduling unavailable") }
         } catch (e: Exception) {
             _access.value = if (marker.pending()) ResetAccess.FAILED else ResetAccess.READY
             throw e
