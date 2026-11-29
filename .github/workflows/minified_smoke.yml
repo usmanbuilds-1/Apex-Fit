@@ -13,7 +13,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      KEYSTORE_PATH: ${{ runner.temp }}/apexfit-smoke.jks
       STORE_PASSWORD: disposable-ci-only
       KEY_PASSWORD: disposable-ci-only
       PRIVACY_POLICY_URL: https://example.invalid/privacy
@@ -31,6 +30,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/apexfit-smoke.jks"
+          printf 'KEYSTORE_PATH=%s\n' "$KEYSTORE_PATH" >> "$GITHUB_ENV"
           keytool -genkeypair -alias upload -keyalg RSA -keysize 2048 -validity 7 -keystore "$KEYSTORE_PATH" -storetype JKS -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=Apex Fit CI Smoke Only"
           chmod +x gradlew
       - name: Build exact release variant with R8 and resource shrinking
@@ -72,7 +73,7 @@ jobs:
           adb shell input keyevent 82
           adb shell getconf PAGE_SIZE | tee "$RUNNER_TEMP/smoke-page-size.txt"
       - name: Run minified on-device persistence smoke tests
-        run: ./gradlew :app:connectedReleaseAndroidTest -Papexfit.releaseSmoke=true --no-daemon
+        run: ./gradlew :app:connectedReleaseAndroidTest -Papexfit.releaseSmoke=true --no-daemon --no-configuration-cache
       - name: Upload runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -88,4 +89,4 @@ jobs:
         if: always()
         run: |
           adb emu kill || true
-          rm -f "$KEYSTORE_PATH"
+          rm -f "$RUNNER_TEMP/apexfit-smoke.jks"
