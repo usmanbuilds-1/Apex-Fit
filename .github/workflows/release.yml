@@ -50,6 +50,14 @@ jobs:
           PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
           TERMS_URL: ${{ vars.TERMS_URL }}
         run: ./gradlew :app:lintRelease :app:bundleRelease --no-daemon
+      - name: Verify production native ELF alignment
+        run: python3 tools/check_native_alignment.py app/build/outputs/bundle/release/app-release.aab app/build/reports/security/release-native-alignment.json
+      - name: Upload production native alignment report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-native-alignment
+          path: app/build/reports/security/release-native-alignment.json
       - name: Verify signed bundle
         run: |
           set -euo pipefail
