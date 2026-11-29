@@ -17,6 +17,9 @@ android {
         isIgnoreExitValue = true
     }.standardOutput.asText.get().trim().toIntOrNull() ?: 1
 
+    // CI-only instrumentation target; default builds retain debug instrumentation.
+    testBuildType = if (providers.gradleProperty("apexfit.releaseSmoke").orNull == "true") "release" else "debug"
+
     namespace = "com.apexfit.app"
     compileSdk = 36
 
