@@ -27,8 +27,8 @@ class RestTimerAlarmReceiver : BroadcastReceiver() {
         /**
          * Schedule a one-time alarm for the rest timer completion.
          * Falls back to inexact alarm if SCHEDULE_EXACT_ALARM permission
-         * is not granted (Android 12+). A late notification is acceptable;
-         * no notification is not.
+         * is not granted (Android 12+). Android may delay or suppress background alerts;
+         * the persisted monotonic checkpoint remains the countdown authority.
          */
         fun scheduleAlarm(context: Context, triggerAtMillis: Long, exerciseName: String, elapsedRealtime: Boolean = false) {
             val clockType = if (elapsedRealtime) AlarmManager.ELAPSED_REALTIME_WAKEUP else AlarmManager.RTC_WAKEUP
@@ -44,33 +44,19 @@ class RestTimerAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (alarmManager.canScheduleExactAlarms()) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        clockType,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                    Log.i("RestTimerAlarm", "Timer triggered")
-                } else {
-                    // Permission not granted — fall back to inexact alarm.
-                    // May fire late during Doze but will still fire.
-                    alarmManager.setAndAllowWhileIdle(
-                        clockType,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                    Log.w(TAG, "Exact alarm permission not granted — using inexact alarm (may be delayed)")
+            // Special access is optional; it can be revoked between checking and scheduling.
+            val canUseExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                alarmManager.canScheduleExactAlarms()
+            if (canUseExact) {
+                try {
+                    alarmManager.setExactAndAllowWhileIdle(clockType, triggerAtMillis, pendingIntent)
+                    return
+                } catch (_: SecurityException) {
+                    // Permission was revoked. Preserve the in-app monotonic countdown.
                 }
-            } else {
-                // Android 11 and below — setExactAndAllowWhileIdle doesn't need permission
-                alarmManager.setExactAndAllowWhileIdle(
-                    clockType,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-                Log.i("RestTimerAlarm", "Timer triggered")
             }
+            alarmManager.setAndAllowWhileIdle(clockType, triggerAtMillis, pendingIntent)
+            Log.w(TAG, "Background rest alert may be delayed without exact alarm access")
         }
 
         fun cancelAlarm(context: Context) {
