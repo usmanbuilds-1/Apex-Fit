@@ -50,3 +50,6 @@ This produced 230 approved Free Exercise DB source exercises and 248 Apex Fit ex
 Known rejected examples include Kettlebell Thruster → glute-thrust content, Calf Press on Leg Press Machine → generic leg-press content, and Handstand Push-Ups → pike-push-up content.
 
 For production, continue to prefer videos Apex Fit owns or has permission to use. Third-party YouTube content must remain embedded/streamed through YouTube; do not download or bundle the audiovisual content, cover YouTube controls/branding, or gate access to the YouTube video itself behind payment.
+
+## Release provenance review — 2026-11-29
+The image-path block is still in force. YouTube playback is opt-in but privacy-enhanced mode is not zero data collection: disclose third-party network activity before loading, link Google privacy and YouTube terms, and reflect this accurately in the hosted app policy and Play Data safety answers. See https://developers.google.com/youtube/terms/developer-policies. Mapping accuracy and ongoing embeddability are separate from rights; the existing 248 mapping count is historical, not a verified current availability claim. No blanket authorization from DEMIC is established here. See RELEASE_ASSET_REGISTER.md for outstanding bundled assets. Do not market the app as having no network activity.
