@@ -65,8 +65,11 @@ class ApexFitApplication : Application(), Configuration.Provider {
                     _startupState.value = StartupState.READY
                     // Nonessential maintenance follows the data-readiness boundary.
                     try { com.apexfit.app.utils.SecureUserExport.cleanupStale(app) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { Log.w("ApexFitApplication", "Export cleanup incomplete") }
-                    CoachingScheduler.schedule6AmDailyCoachingTask(app)
+                    try { CoachingScheduler.schedule6AmDailyCoachingTask(app) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Log.w("ApexFitApplication", "Data ready; coaching scheduling unavailable") }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
