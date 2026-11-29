@@ -47,6 +47,18 @@ jobs:
           name: unit-test-results
           path: app/build/test-results/testDebugUnitTest/*.xml
 
+      - name: Verify APK native alignment
+        run: |
+          python3 tools/check_native_alignment.py app/build/outputs/apk/debug/app-debug.apk app/build/reports/security/debug-native-alignment.json
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1)"
+          test -n "$ZIPALIGN"
+          "$ZIPALIGN" -c -P 16 4 app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload native alignment report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-native-alignment
+          path: app/build/reports/security/debug-native-alignment.json
       - name: Upload Installable APK Artifact
         uses: actions/upload-artifact@v4
         with:
