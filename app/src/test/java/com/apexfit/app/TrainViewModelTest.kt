@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
@@ -137,6 +139,57 @@ class TrainViewModelTest {
         assertNull(manager.activeSession.value!!.restCheckpoint)
         assertTrue(manager.discardDraftDurably(manager.activeSession.value!!.sessionId))
         viewModel.viewModelScope.coroutineContext[Job]?.cancelChildren()
+    }
+
+    @Test
+    fun concurrentSetCompletionAndFinalSaveRemainIdempotentAcrossManagerRestoration() = runTest(testDispatcher) {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val dao = testDb!!.fitnessDao()
+        val store = DataStoreManager.getInstance(application)
+        val repository = com.apexfit.app.data.repository.FitnessRepositoryImpl(testDb!!, dao, store)
+        val manager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        val first = PlanExercise(planSessionId = 1, exerciseId = "bench", name = "Bench", muscleGroup = "Chest",
+            sets = 1, repsMin = 8, repsMax = 12, weight = 10.0, restSeconds = 120, notes = "")
+        val second = first.copy(id = 2, exerciseId = "row", name = "Row", muscleGroup = "Back")
+        manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Upper"),
+            listOf(first, second), 70.0, 175.0, "kg")
+        val id = requireNotNull(manager.activeSession.value).sessionId
+        val completion = listOf(
+            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true) },
+            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true) }
+        ).awaitAll()
+        assertEquals(1, completion.count { it })
+        val saved = requireNotNull(manager.activeSession.value)
+        val rest = requireNotNull(saved.restCheckpoint)
+        assertEquals(1, saved.cursorIndex)
+        assertEquals(1, saved.exercises.flatMap { it.sets }.count { it.completed })
+        assertFalse(manager.updateSetDurably("stale-session", "row", 0, 10.0, 10, 8, 0, true, 2, true))
+
+        // Recreate the manager over the same persisted draft; do not re-start a workout.
+        testScope?.cancel()
+        testScope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.SupervisorJob())
+        val restoredManager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        restoredManager.awaitRestoration()
+        val restored = requireNotNull(restoredManager.activeSession.value)
+        assertEquals(id, restored.sessionId)
+        assertEquals(saved.cursorIndex, restored.cursorIndex)
+        assertEquals(rest, restored.restCheckpoint)
+        assertEquals(saved.exercises[0].sets[0], restored.exercises[0].sets[0])
+        assertTrue(restoredManager.closeRestCheckpoint(id, rest, 60))
+        assertFalse(restoredManager.closeRestCheckpoint(id, rest, 61))
+        assertEquals(60, restoredManager.activeSession.value!!.exercises[0].sets[0].restTakenSeconds)
+        assertTrue(restoredManager.updateSetDurably(id, "row", 0, 10.0, 10, 8, 0, true, 2, true))
+        assertNull(restoredManager.activeSession.value!!.restCheckpoint)
+
+        val receipts = listOf(
+            async { restoredManager.commitToDatabase(4, expectedSessionId = id) },
+            async { restoredManager.commitToDatabase(4, expectedSessionId = id) }
+        ).awaitAll()
+        assertEquals(listOf(id, id), receipts.map { it.sessionId })
+        assertEquals(listOf(2, 2), receipts.map { it.setsCompleted })
+        assertEquals(1, dao.getTrainingSessionsStartedAt(saved.startTime).size)
+        assertEquals(2, dao.getSetsForSession(id).size)
+        assertNull(restoredManager.activeSession.value)
     }
 
     @Test
