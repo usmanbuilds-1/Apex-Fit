@@ -114,6 +114,7 @@ jobs:
           path: |
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
+            app/build/outputs/mapping/releaseAndroidTest/missing_rules.txt
             ${{ runner.temp }}/emulator.log
             ${{ runner.temp }}/smoke-page-size.txt
             ${{ runner.temp }}/smoke-avds.txt
