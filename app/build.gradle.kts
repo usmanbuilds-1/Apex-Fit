@@ -139,7 +139,7 @@ dependencies {
     "screenshotTestImplementation"(platform(libs.androidx.compose.bom))
     "screenshotTestImplementation"(libs.androidx.compose.ui.tooling)
     "screenshotTestImplementation"("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
