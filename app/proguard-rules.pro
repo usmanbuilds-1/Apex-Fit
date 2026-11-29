@@ -42,3 +42,11 @@
 # Keep data classes serialized by Gson
 -keep class com.apexfit.app.data.ActiveSession { *; }
 -keep class com.apexfit.app.data.ActiveSession$* { *; }
+
+# Durable JSON uses reflection and persisted field names, including nested values.
+# Preserve the exact wire contract across minified release updates.
+-keep class com.apexfit.app.SessionCommitResult { *; }
+-keep class com.apexfit.app.data.PersonalRecord { *; }
+-keep class com.apexfit.app.data.ExerciseSet { *; }
+-keep class com.apexfit.app.utils.ConfirmedProgressionProposal { *; }
+-keep class com.apexfit.app.utils.SetVolumeAdjustment { *; }
