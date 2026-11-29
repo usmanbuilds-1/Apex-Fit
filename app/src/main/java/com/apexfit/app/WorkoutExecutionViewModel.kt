@@ -366,7 +366,7 @@ class WorkoutExecutionViewModel @Inject constructor(
                     // Use the logged set's units, not a possibly changed preference.
                     val weightKg = weight.fromDisplayWeightToKg(set.weightUnit)
                     if (advanced == null && set.advancedDetails == null)
-                        viewModelScope.launch { sessionManager.checkPRPreview(exerciseId, weightKg, reps) }
+                        viewModelScope.launch { sessionManager.checkPRPreview(exerciseId, weightKg, reps, session.sessionId) }
                 }
                 try {
                     onSaved()
@@ -627,12 +627,13 @@ class WorkoutExecutionViewModel @Inject constructor(
     fun nextExercise() = moveExercise(skipped = false)
 
     fun finishWorkoutSession(sessionFeel: Int = 4) {
+        val requestedId = sessionManager.activeSession.value?.sessionId ?: return
         if (_isSavingSet.value || !isCommitting.compareAndSet(false, true)) return
         val generation = sessionManager.resetGeneration.value
         viewModelScope.launch {
             _saveError.value = null
             try {
-                val result = sessionManager.commitToDatabase(sessionFeel)
+                val result = sessionManager.commitToDatabase(sessionFeel, expectedSessionId = requestedId)
                 if (sessionManager.resetGeneration.value != generation) return@launch
                 check(result.sessionId.isNotBlank()) { "No active workout to save." }
                 publishReceipt(result)
@@ -708,12 +709,13 @@ class WorkoutExecutionViewModel @Inject constructor(
     }
 
     fun savePartialAndExit(sessionFeel: Int) {
+        val requestedId = sessionManager.activeSession.value?.sessionId ?: return
         if (_isSavingSet.value || !isCommitting.compareAndSet(false, true)) return
         val generation = sessionManager.resetGeneration.value
         viewModelScope.launch {
             _saveError.value = null
             try {
-                val result = sessionManager.savePartialAndExit(sessionFeel)
+                val result = sessionManager.savePartialAndExit(sessionFeel, requestedId)
                 if (sessionManager.resetGeneration.value != generation) return@launch
                 check(result.sessionId.isNotBlank()) { "No active workout to save." }
                 publishReceipt(result)
