@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -41,7 +43,7 @@ android {
             "Release builds require a valid upload keystore and signing credentials."
         }
         for (key in listOf("PRIVACY_POLICY_URL", "TERMS_URL")) {
-            val url = System.getenv(key)?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            val url = System.getenv(key)?.let { runCatching { URI(it) }.getOrNull() }
             require(url?.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
                 url.toString().none { it == '"' || it == '\\' || it.isISOControl() }) {
                 "Release builds require an explicitly configured HTTPS $key."
