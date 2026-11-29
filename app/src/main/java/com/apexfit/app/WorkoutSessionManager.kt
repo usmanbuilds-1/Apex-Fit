@@ -291,6 +291,7 @@ class WorkoutSessionManager(
         val repeatedCatalogIds = catalogIds.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
         val ids = catalogIds.distinct()
         try {
+            require(exercises.isNotEmpty()) { "Workout contains no exercises" }
             persistJob?.join()
             if (synchronized(stateLock) { committing || savingCriticalSet || _activeSession.value != null }) return@withContext
             val lastWeightMap = mutableMapOf<String, Double>()
@@ -565,6 +566,10 @@ class WorkoutSessionManager(
         val indexBefore = session.exercises.indexOfFirst { it.executionKey == exerciseId }
         val original = session.exercises.getOrNull(indexBefore)?.sets?.getOrNull(setIndex) ?: return@mutateDraftDurably null
         if (original.advancedDetails != null) return@mutateDraftDurably null
+        // Completion advances execution exactly once; corrections use the non-advancing path.
+        if (advanceAfterCompletion && (!completed || original.completed ||
+            indexBefore != WorkoutResumeState.cursor(session) || session.restCheckpoint != null))
+            return@mutateDraftDurably null
         if (advanced != null && (original.completed || original.isWarmup || !completed || !advanceAfterCompletion ||
             CircuitExecution.hasGroups(session) || session.restCheckpoint != null ||
             indexBefore != WorkoutResumeState.cursor(session) ||
@@ -613,7 +618,6 @@ class WorkoutSessionManager(
         val seconds = if (grouped) requireNotNull(CircuitExecution.restAfter(next, index, WorkoutResumeState.cursor(next)))
             else calculateRestTimeSeconds(exerciseId, type, rpe).coerceIn(1, 3600)
         val now = SystemClock.elapsedRealtime()
-        liveRestIdentity = session.sessionId to now
         next.copy(restCheckpoint = ActiveRestCheckpoint(exerciseId, setIndex, now,
             now + seconds * 1000L, WorkoutResumeState.bootCount(appContext), seconds))
     }
@@ -691,7 +695,13 @@ class WorkoutSessionManager(
             withContext(Dispatchers.IO + NonCancellable) {
                 persistJob?.cancelAndJoin()
                 persistenceMutex.withLock { dataStore.saveActiveSessionJson(gson.toJson(next)) }
-                synchronized(stateLock) { _activeSession.value = next }
+                synchronized(stateLock) {
+                    val previous = _activeSession.value?.restCheckpoint
+                    val rest = next.restCheckpoint
+                    if (rest == null) liveRestIdentity = null
+                    else if (previous == null) liveRestIdentity = next.sessionId to rest.startedElapsedMs
+                    _activeSession.value = next
+                }
             }
             true
         } finally {
@@ -863,10 +873,14 @@ class WorkoutSessionManager(
      * for this exercise. Call this before the user taps complete on a set
      * to show the PR badge in the UI.
      */
-    suspend fun checkPRPreview(exerciseId: String, weight: Double, reps: Int) {
-        val catalogId = _activeSession.value?.exercises?.firstOrNull { it.executionKey == exerciseId }?.exerciseId ?: return
+    suspend fun checkPRPreview(exerciseId: String, weight: Double, reps: Int,
+                               expectedSessionId: String? = _activeSession.value?.sessionId) {
+        val session = _activeSession.value?.takeIf { it.sessionId == expectedSessionId } ?: return
+        val catalogId = session.exercises.firstOrNull { it.executionKey == exerciseId }?.exerciseId ?: return
         val prs = try {
             repository.getPRsForExercise(catalogId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             android.util.Log.e("ApexFit", "checkPRPreview DB read failed", e)
             return
@@ -875,13 +889,16 @@ class WorkoutSessionManager(
         val currentEstimated1RM = prs.firstOrNull { it.type == "estimated_1rm" }?.value ?: 0.0
         val newEstimated1RM = weight * (1.0 + reps / 30.0)
 
-        val warnings = _pendingPRWarnings.value.toMutableMap()
-        if (weight > currentMaxWeight || newEstimated1RM > currentEstimated1RM) {
-            warnings[exerciseId] = weight
-        } else {
-            warnings.remove(exerciseId)
+        synchronized(stateLock) {
+            if (_activeSession.value?.sessionId != expectedSessionId) return
+            val warnings = _pendingPRWarnings.value.toMutableMap()
+            if (weight > currentMaxWeight || newEstimated1RM > currentEstimated1RM) {
+                warnings[exerciseId] = weight
+            } else {
+                warnings.remove(exerciseId)
+            }
+            _pendingPRWarnings.value = warnings
         }
-        _pendingPRWarnings.value = warnings
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -896,9 +913,10 @@ class WorkoutSessionManager(
     suspend fun commitToDatabase(
         sessionFeel: Int,
         completedSetsOnly: Boolean = true,
-        isPartial: Boolean = false
+        isPartial: Boolean = false,
+        expectedSessionId: String? = _activeSession.value?.sessionId
     ): SessionCommitResult {
-        val requestedId = _activeSession.value?.sessionId ?: return SessionCommitResult.empty()
+        val requestedId = expectedSessionId ?: return SessionCommitResult.empty()
         return withContext(Dispatchers.IO) {
         commitMutex.withLock {
         val session = synchronized(stateLock) {
@@ -1043,11 +1061,12 @@ class WorkoutSessionManager(
     // ─────────────────────────────────────────────────────────────
 
     /** Called from "Save partial session?" dialog — yes path */
-    suspend fun savePartialAndExit(sessionFeel: Int): SessionCommitResult {
+    suspend fun savePartialAndExit(sessionFeel: Int, expectedSessionId: String? = _activeSession.value?.sessionId): SessionCommitResult {
         return commitToDatabase(
             sessionFeel,
             completedSetsOnly = true,
-            isPartial = true
+            isPartial = true,
+            expectedSessionId = expectedSessionId
         )
     }
 
