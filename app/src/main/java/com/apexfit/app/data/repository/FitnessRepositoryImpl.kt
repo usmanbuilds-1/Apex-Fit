@@ -241,8 +241,11 @@ class FitnessRepositoryImpl @Inject constructor(
             .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
     }
 
+    // Public reads must not replay a previous active plan's frequency after a
+    // committed plan switch. Keep the tagged shared stream private to targets.
     private val currentCycleFrequency: Flow<Int> by lazy {
-        datedCycleFrequency.map { it.value }.distinctUntilChanged()
+        todayDateFlow.flatMapLatest { date -> frequencyOn(LocalDate.parse(date)) }
+            .distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
     override fun getTrainingFrequencyFlow(): Flow<Int> = currentCycleFrequency
