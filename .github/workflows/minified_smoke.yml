@@ -1,0 +1,91 @@
+name: Minified release smoke
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: minified-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KEYSTORE_PATH: ${{ runner.temp }}/apexfit-smoke.jks
+      STORE_PASSWORD: disposable-ci-only
+      KEY_PASSWORD: disposable-ci-only
+      PRIVACY_POLICY_URL: https://example.invalid/privacy
+      TERMS_URL: https://example.invalid/terms
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+      - name: Create disposable non-production signing key
+        run: |
+          set -euo pipefail
+          umask 077
+          keytool -genkeypair -alias upload -keyalg RSA -keysize 2048 -validity 7 -keystore "$KEYSTORE_PATH" -storetype JKS -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=Apex Fit CI Smoke Only"
+          chmod +x gradlew
+      - name: Build exact release variant with R8 and resource shrinking
+        run: ./gradlew :app:lintRelease :app:assembleRelease :app:bundleRelease --no-daemon
+      - name: Verify static artifacts
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          mkdir -p app/build/reports/security
+          python3 tools/check_native_alignment.py "$APK" app/build/reports/security/smoke-apk-alignment.json
+          python3 tools/check_native_alignment.py "$AAB" app/build/reports/security/smoke-aab-alignment.json
+          TOOLS="$(dirname "$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1)")"
+          "$TOOLS/zipalign" -c -P 16 4 "$APK"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > app/build/reports/security/smoke-apk-signature.txt
+          jarsigner -verify -verbose -certs "$AAB" > app/build/reports/security/smoke-aab-signature.txt
+          grep -F "jar verified." app/build/reports/security/smoke-aab-signature.txt
+          sha256sum "$APK" "$AAB" > app/build/reports/security/smoke-artifacts-sha256.txt
+          test -s app/build/outputs/mapping/release/mapping.txt
+      - name: Upload minified build evidence (not an installable production artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: minified-release-evidence
+          path: |
+            app/build/reports/security/
+            app/build/outputs/mapping/release/
+            app/build/reports/lint-results-release.*
+          if-no-files-found: error
+      - name: Set up Android emulator
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdkmanager "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd --force --name apexfit-smoke --package "system-images;android-35;google_apis;x86_64"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd apexfit-smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell getconf PAGE_SIZE | tee "$RUNNER_TEMP/smoke-page-size.txt"
+      - name: Run minified on-device persistence smoke tests
+        run: ./gradlew :app:connectedReleaseAndroidTest -Papexfit.releaseSmoke=true --no-daemon
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minified-runtime-smoke-results
+          path: |
+            app/build/outputs/androidTest-results/
+            app/build/reports/androidTests/
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/smoke-page-size.txt
+          if-no-files-found: warn
+      - name: Clean disposable key and emulator
+        if: always()
+        run: |
+          adb emu kill || true
+          rm -f "$KEYSTORE_PATH"
