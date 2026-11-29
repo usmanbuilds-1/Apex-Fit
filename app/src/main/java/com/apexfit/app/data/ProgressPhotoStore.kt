@@ -48,8 +48,8 @@ class ProgressPhotoStore(context: Context) {
         cleanup()
         root.listFiles().orEmpty().mapNotNull(::parse).sortedWith(compareByDescending<ProgressPhoto> { it.date }.thenBy { it.id })
     } }
-    suspend fun add(uri: Uri, date: LocalDate, pose: PhotoPose): ProgressPhoto {
-        val generation = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()
+    suspend fun add(uri: Uri, date: LocalDate, pose: PhotoPose,
+                    generation: Long = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()): ProgressPhoto {
         return com.apexfit.app.utils.LocalDataGate.exclusive {
             check(com.apexfit.app.utils.LocalResetCoordinator.permits(app, generation)) { "Local data changed; select the photo again" }
             withContext(Dispatchers.IO) { synchronized(lock) {
