@@ -56,6 +56,40 @@ class ProgressPhotoStoreTest {
         }
     }
 
+    @Test fun stalePickerRejectedAndDisplayDecodeKeepsFullCopy() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = ProgressPhotoStore(context)
+        val coordinator = com.apexfit.app.utils.LocalResetCoordinator
+        val source = File(context.cacheDir, "photo-large-test.jpg")
+        try {
+            store.clear()
+            val bitmap = Bitmap.createBitmap(2048, 1024, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.BLUE)
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            bitmap.recycle()
+            val generation = coordinator.currentGeneration()
+            assertEquals(generation, coordinator.pickerGeneration(coordinator.pickerToken()))
+            assertNull(coordinator.pickerGeneration("previous-process:$generation"))
+            assertNull(coordinator.pickerGeneration(null))
+            assertTrue(runCatching {
+                store.add(Uri.fromFile(source), LocalDate.now(), PhotoPose.OTHER, generation - 1)
+            }.isFailure)
+            assertTrue(store.list().isEmpty())
+            val saved = store.add(Uri.fromFile(source), LocalDate.now(), PhotoPose.OTHER, generation)
+            val full = requireNotNull(store.bitmap(saved, false))
+            val sampled = requireNotNull(store.bitmap(saved, false, 512))
+            val thumb = requireNotNull(store.bitmap(saved, true))
+            try {
+                assertEquals(2048, full.width)
+                assertEquals(1024, full.height)
+                assertEquals(512, sampled.width)
+                assertEquals(256, sampled.height)
+                assertEquals(480, thumb.width)
+                assertEquals(240, thumb.height)
+            } finally { full.recycle(); sampled.recycle(); thumb.recycle() }
+        } finally { source.delete(); store.clear() }
+    }
+
     @Test fun corruptInputDoesNotLeavePendingCopiesAndMissingFilesAreRecoverable() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = ProgressPhotoStore(context)
