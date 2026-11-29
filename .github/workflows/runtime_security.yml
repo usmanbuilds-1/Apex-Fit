@@ -15,6 +15,7 @@ jobs:
           java-version: '21'
           distribution: temurin
           cache: gradle
+      - run: python3 -m unittest discover -s tools -p test_audit_runtime_dependencies.py
       - run: chmod +x gradlew
       - run: ./gradlew :app:inventoryRuntimeDependencies --no-daemon --no-configuration-cache
       - run: python3 tools/audit_runtime_dependencies.py app/build/reports/security/runtime-dependencies.tsv app/build/reports/security/osv-report.json
