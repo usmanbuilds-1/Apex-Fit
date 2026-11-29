@@ -32,6 +32,16 @@ jobs:
           done
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/apexfit-upload.jks"
+      - name: Scan resolved runtime dependencies
+        run: |
+          ./gradlew :app:inventoryRuntimeDependencies --no-daemon --no-configuration-cache
+          python3 tools/audit_runtime_dependencies.py app/build/reports/security/runtime-dependencies.tsv app/build/reports/security/osv-report.json
+      - name: Upload dependency audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dependency-audit
+          path: app/build/reports/security/
       - name: Build Signed AAB and lint release
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/apexfit-upload.jks

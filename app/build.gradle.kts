@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import java.net.URI
 
 plugins {
@@ -173,4 +175,30 @@ dependencies {
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
     implementation("androidx.hilt:hilt-work:1.2.0")
     ksp("androidx.hilt:hilt-compiler:1.2.0")
+}
+
+
+// Inventory the resolved runtime graph, not just declared catalog versions.
+tasks.register("inventoryRuntimeDependencies") {
+    val output = layout.buildDirectory.file("reports/security/runtime-dependencies.tsv")
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+    notCompatibleWithConfigurationCache("Resolves the current dependency graph")
+    doLast {
+        val lines = sortedSetOf<String>()
+        for (variant in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
+            val result = configurations.getByName(variant).incoming.resolutionResult
+            check(result.allDependencies.none { it is UnresolvedDependencyResult }) {
+                "Unresolved dependencies in $variant"
+            }
+            result.allComponents.mapNotNull {
+                it.id as? ModuleComponentIdentifier
+            }.forEach { id -> lines += "$variant\t${id.group}:${id.module}\t${id.version}" }
+        }
+        check(lines.isNotEmpty()) { "Runtime inventory is empty" }
+        output.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(lines.joinToString("\n", postfix = "\n"))
+        }
+    }
 }
