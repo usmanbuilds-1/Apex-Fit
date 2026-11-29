@@ -1,3 +1,7 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -41,7 +45,7 @@ android {
             "Release builds require a valid upload keystore and signing credentials."
         }
         for (key in listOf("PRIVACY_POLICY_URL", "TERMS_URL")) {
-            val url = System.getenv(key)?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            val url = System.getenv(key)?.let { runCatching { URI(it) }.getOrNull() }
             require(url?.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
                 url.toString().none { it == '"' || it == '\\' || it.isISOControl() }) {
                 "Release builds require an explicitly configured HTTPS $key."
@@ -184,11 +188,11 @@ tasks.register("inventoryRuntimeDependencies") {
         val lines = sortedSetOf<String>()
         for (variant in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
             val result = configurations.getByName(variant).incoming.resolutionResult
-            check(result.allDependencies.none { it is org.gradle.api.artifacts.result.UnresolvedDependencyResult }) {
+            check(result.allDependencies.none { it is UnresolvedDependencyResult }) {
                 "Unresolved dependencies in $variant"
             }
             result.allComponents.mapNotNull {
-                it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier
+                it.id as? ModuleComponentIdentifier
             }.forEach { id -> lines += "$variant\t${id.group}:${id.module}\t${id.version}" }
         }
         check(lines.isNotEmpty()) { "Runtime inventory is empty" }
