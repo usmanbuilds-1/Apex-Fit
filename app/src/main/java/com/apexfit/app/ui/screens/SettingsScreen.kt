@@ -70,10 +70,15 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val isExporting by homeViewModel.isExporting.collectAsStateWithLifecycle()
     var showExportDialog by rememberSaveable { mutableStateOf(false) }
+    var exportToken by rememberSaveable { mutableStateOf<String?>(null) }
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) homeViewModel.exportUserData(uri) { success ->
+        val generation = com.apexfit.app.utils.LocalResetCoordinator.pickerGeneration(exportToken)
+        exportToken = null
+        if (uri != null && generation == null) {
+            scope.launch { snackbarHostState.showSnackbar("Local data or app session changed. Choose a new export destination.") }
+        } else if (uri != null && generation != null) homeViewModel.exportUserData(uri, generation) { success ->
             scope.launch {
                 snackbarHostState.showSnackbar(if (success) "Export saved." else
                     "Export failed. The selected destination may contain an incomplete file; delete it and retry.")
@@ -86,6 +91,7 @@ fun SettingsScreen(
         text = { Text("Includes saved workouts, sets, plans, measurements, nutrition and profile/goal settings. The JSON file is not encrypted. Choose a trusted destination; anyone with access to the file can read it. In-progress drafts are excluded.") },
         confirmButton = { TextButton(onClick = {
             showExportDialog = false
+            exportToken = com.apexfit.app.utils.LocalResetCoordinator.pickerToken()
             exportLauncher.launch("apexfit-data-${java.time.LocalDate.now()}.json")
         }) { Text("Choose destination") } },
         dismissButton = { TextButton(onClick = { showExportDialog = false }) { Text("Cancel") } }
