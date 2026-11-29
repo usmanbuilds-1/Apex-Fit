@@ -78,6 +78,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // White-box instrumentation links to APIs otherwise removed from the target APK.
+            // Never apply this extra ABI to an ordinary production release.
+            if (providers.gradleProperty("apexfit.releaseSmoke").orNull == "true") {
+                proguardFiles("proguard-release-smoke-target.pro")
+            }
             testProguardFiles("proguard-android-test.pro")
             // Never silently sign a production release with the debug certificate.
             signingConfig = if (!keystorePath.isNullOrBlank()) signingConfigs.getByName("release") else null

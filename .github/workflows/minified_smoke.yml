@@ -104,6 +104,20 @@ jobs:
           fi
           "$ADB" shell input keyevent 82
           "$ADB" shell getconf PAGE_SIZE | tee "$RUNNER_TEMP/smoke-page-size.txt"
+      - name: Launch exact optimized release APK before white-box instrumentation
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          mkdir -p app/build/reports/security
+          sha256sum -c app/build/reports/security/smoke-artifacts-sha256.txt
+          adb install -r "$APK"
+          adb shell am force-stop com.apexfit.app
+          adb shell am start -W -n com.apexfit.app/.MainActivity | tee app/build/reports/security/release-launch.txt
+          grep -E '^Status: ok' app/build/reports/security/release-launch.txt
+          sleep 15
+          adb shell pidof com.apexfit.app | tee -a app/build/reports/security/release-launch.txt
+          adb shell am force-stop com.apexfit.app
+          adb uninstall com.apexfit.app
       - name: Run minified on-device persistence smoke tests
         run: ./gradlew :app:connectedReleaseAndroidTest -Papexfit.releaseSmoke=true --no-daemon --no-configuration-cache
       - name: Upload runtime evidence
@@ -112,6 +126,7 @@ jobs:
         with:
           name: minified-runtime-smoke-results
           path: |
+            app/build/reports/security/release-launch.txt
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
             app/build/outputs/mapping/releaseAndroidTest/missing_rules.txt
