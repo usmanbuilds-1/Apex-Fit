@@ -151,10 +151,17 @@ class FitnessRepositoryImpl @Inject constructor(
             )
     }
 
-    override val nutritionEntriesFlow: StateFlow<List<NutritionEntry>> by lazy {
+    private val datedNutritionEntriesFlow: Flow<DatedInput<List<NutritionEntry>>> by lazy {
         todayDateFlow.flatMapLatest { date ->
-            dao.getNutritionEntriesSinceFlow(LocalDate.parse(date).minusDays(89).toString()).distinctUntilChanged()
-        }.flowOn(Dispatchers.IO)
+            val day = LocalDate.parse(date)
+            dao.getNutritionEntriesSinceFlow(day.minusDays(89).toString())
+                .map { DatedInput(day, it) }
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
+    }
+
+    override val nutritionEntriesFlow: StateFlow<List<NutritionEntry>> by lazy {
+        datedNutritionEntriesFlow.map { it.value }.distinctUntilChanged()
             .stateIn(
                 scope = appScope,
                 started = SharingStarted.WhileSubscribed(5000),
@@ -218,13 +225,24 @@ class FitnessRepositoryImpl @Inject constructor(
 
     // Keep legacy preference-based targets intact; only rotating plans use
     // their actual current-cycle training-day count.
-    private val currentCycleFrequency: Flow<Int> by lazy {
+    private fun frequencyOn(day: LocalDate): Flow<Int> =
         dao.getActivePlanFlow().flatMapLatest { plan ->
             if (plan == null || plan.cycleWeeks == 1) dataStore.weeklyWorkoutsFlow
-            else combine(dao.getSessionsForPlanFlow(plan.id), todayDateFlow) { sessions, date ->
-                WorkoutSchedule.trainingFrequency(plan, sessions, LocalDate.parse(date))
+            else dao.getSessionsForPlanFlow(plan.id).map { sessions ->
+                WorkoutSchedule.trainingFrequency(plan, sessions, day)
             }
+        }.distinctUntilChanged()
+
+    private val datedCycleFrequency: Flow<DatedInput<Int>> by lazy {
+        todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            frequencyOn(day).map { DatedInput(day, it) }
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
+            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
+    }
+
+    private val currentCycleFrequency: Flow<Int> by lazy {
+        datedCycleFrequency.map { it.value }.distinctUntilChanged()
     }
 
     override fun getTrainingFrequencyFlow(): Flow<Int> = currentCycleFrequency
@@ -243,12 +261,9 @@ class FitnessRepositoryImpl @Inject constructor(
             val day = LocalDate.parse(date)
             dao.getCompletedSessionCountFlow(date).map { DatedInput(day, it) }
         }.distinctUntilChanged()
-        val weekProjection = todayDateFlow.flatMapLatest { date ->
-            val day = LocalDate.parse(date)
-            getTrainingFrequencyFlow().flatMapLatest { fallback ->
-                com.apexfit.app.utils.WeeklyNutritionSchedule.observe(dao, day, fallback)
-                    .map { DatedInput(day, it) }
-            }
+        val weekProjection = datedCycleFrequency.flatMapLatest { frequency ->
+            com.apexfit.app.utils.WeeklyNutritionSchedule.observe(dao, frequency.date, frequency.value)
+                .map { DatedInput(frequency.date, frequency.value to it) }
         }.distinctUntilChanged()
         @Suppress("UNCHECKED_CAST")
         combine(
@@ -257,11 +272,11 @@ class FitnessRepositoryImpl @Inject constructor(
             dataStore.goalFlow,
             weightFlow,
             completedTodayFlow,
-            todayWorkoutChoiceFlow.filterNotNull(),
+            todayWorkoutChoiceFlow,
             bioProfileFlow,
-            nutritionEntriesFlow,
+            datedNutritionEntriesFlow,
             todayDateFlow,
-            getTrainingFrequencyFlow(),
+            datedCycleFrequency,
             dataStore.nutritionDayConfirmationsFlow,
             weekProjection
         ) { values ->
@@ -272,21 +287,25 @@ class FitnessRepositoryImpl @Inject constructor(
             val datedWeights        = values[3] as DatedInput<List<WeightEntry>>
             @Suppress("UNCHECKED_CAST")
             val datedCompleted      = values[4] as DatedInput<Int>
-            val choice              = values[5] as com.apexfit.app.utils.TodayWorkoutChoice
+            val choice              = values[5] as? com.apexfit.app.utils.TodayWorkoutChoice ?: return@combine null
             val bio                 = values[6] as BioProfile
             @Suppress("UNCHECKED_CAST")
-            val nutrition           = values[7] as List<NutritionEntry>
+            val datedNutrition      = values[7] as DatedInput<List<NutritionEntry>>
             val todayDate           = values[8] as String
-            val currentWeekFrequency = values[9] as Int
+            val datedFrequency      = values[9] as DatedInput<Int>
             @Suppress("UNCHECKED_CAST")
             val confirmations = values[10] as Map<String, String>
             @Suppress("UNCHECKED_CAST")
-            val datedProjection = values[11] as DatedInput<com.apexfit.app.utils.WeeklyNutritionProjection?>
+            val datedProjection = values[11] as DatedInput<Pair<Int, com.apexfit.app.utils.WeeklyNutritionProjection?>>
             val localDate = LocalDate.parse(todayDate)
-            if (!NutritionDateAlignment.aligned(localDate, choice, datedWeights, datedCompleted, datedProjection)) return@combine null
+            if (!NutritionDateAlignment.aligned(localDate, choice, datedWeights, datedCompleted,
+                    datedNutrition, datedFrequency, datedProjection) ||
+                datedFrequency.value != datedProjection.value.first) return@combine null
             val weights = datedWeights.value
+            val nutrition = datedNutrition.value
+            val currentWeekFrequency = datedFrequency.value
             val completedTodayCount = datedCompleted.value
-            val projectedWeek = datedProjection.value
+            val projectedWeek = datedProjection.value.second
 
             val latestWeight = BodyWeightHistory.latest(weights.filter { it.date <= todayDate })?.weight
                 ?: bio.currentWeightKg
@@ -350,7 +369,7 @@ class FitnessRepositoryImpl @Inject constructor(
             )
         }.combine(dataStore.hasBodyDetailsFlow) { targets, ready ->
             if (ready) targets else NutritionTargets(0, 0, 0, 0)
-        }.filterNotNull().debounce(300L).distinctUntilChanged().flowOn(Dispatchers.IO)
+        }.debounce(300L).filterNotNull().distinctUntilChanged().flowOn(Dispatchers.IO)
             .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
     }
 
