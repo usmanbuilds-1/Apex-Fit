@@ -300,9 +300,10 @@ class HomeViewModel @Inject constructor(
     private val _isExporting = MutableStateFlow(false)
     val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
 
-    fun exportUserData(destination: android.net.Uri, onComplete: (Boolean) -> Unit) {
+    fun exportUserData(destination: android.net.Uri,
+                       generation: Long = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration(),
+                       onComplete: (Boolean) -> Unit) {
         if (!_isExporting.compareAndSet(false, true)) return
-        val generation = com.apexfit.app.utils.LocalResetCoordinator.currentGeneration()
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 com.apexfit.app.utils.SecureUserExport.save(getApplication<Application>(), destination, generation)
