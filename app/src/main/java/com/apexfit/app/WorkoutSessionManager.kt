@@ -31,6 +31,9 @@ import com.apexfit.app.utils.WorkoutResumeState
 import com.apexfit.app.utils.CircuitExecution
 import com.apexfit.app.utils.AdvancedSets
 import com.apexfit.app.utils.AdvancedSetDetails
+import com.apexfit.app.utils.ReceiptRepRecord
+import com.apexfit.app.utils.ReceiptRepRecords
+import com.apexfit.app.utils.WorkoutReports
 import com.apexfit.app.data.ActiveRestCheckpoint
 import android.os.SystemClock
 import kotlinx.coroutines.isActive
@@ -157,7 +160,8 @@ class WorkoutSessionManager(
             val earned = journal.records.filter { it.exerciseId in catalogIds && it.date == session.date }
             val credit = com.apexfit.app.utils.ReservedWorkoutExecution.receiptCredit(
                 session, journal.reservedOccurrenceId, dao.getAssociationForWorkout(session.id))
-            return buildReceipt(session, sets, earned, journal.reservedOccurrenceId, credit)
+            return buildReceipt(session, sets, earned, journal.reservedOccurrenceId, credit,
+                journal.verifiedRepRecords?.let { ReceiptRepRecords.validate(it, sets) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -183,7 +187,8 @@ class WorkoutSessionManager(
     }
 
     private fun buildReceipt(session: TrainingSession, sets: List<ExerciseSet>, earned: List<PersonalRecord>,
-                             reservedOccurrenceId: String? = null, reservationCredited: Boolean? = null): SessionCommitResult {
+                             reservedOccurrenceId: String? = null, reservationCredited: Boolean? = null,
+                             verifiedRepRecords: List<ReceiptRepRecord>? = null): SessionCommitResult {
         val working = sets.filter(com.apexfit.app.utils.TrainingEvidence::isWorkingSet)
         return SessionCommitResult(
             sessionId = session.id,
@@ -197,7 +202,8 @@ class WorkoutSessionManager(
             isPartial = session.status == "partial",
             savedSets = sets,
             reservedOccurrenceId = reservedOccurrenceId,
-            reservationCredited = reservationCredited
+            reservationCredited = reservationCredited,
+            verifiedRepRecords = verifiedRepRecords
         )
     }
 
@@ -1020,17 +1026,21 @@ class WorkoutSessionManager(
             check(dao.getTrainingSessionById(sessionId) == null) { "Workout already saved; see workout history." }
             val advancedIds = allSets.filter { it.advancedDetails != null }.map { it.exerciseId }.toSet()
             val earned = evaluatePRs(allSets.filterNot { it.exerciseId in advancedIds }, trainingSession.date)
-            // Write the exact earned PR snapshot BEFORE committing Room. If
-            // Room rolls back, this staged ID cannot be recovered as a receipt.
-            val staged = buildReceipt(trainingSession, allSets, earned, finalSession.reservedOccurrenceId)
-                .copy(savedSets = emptyList())
-            dataStore.stageWorkoutReceipt(sessionId, gson.toJson(staged))
+            // Preserve the legacy cache for existing consumers; it is not evidence for the receipt.
             repository.insertSessionWithPRsAtomic(trainingSession, allSets, earned)
             val attributed = com.apexfit.app.utils.ReservedWorkoutExecution.attributeSavedWorkout(db, finalSession, trainingSession, completedAt)
-            // Legacy stall counters were based on the preceding workout and cannot be
-            // replayed after edits. Do not update or use them until source-linked replay exists.
-            buildReceipt(trainingSession, dao.getSetsForSession(sessionId), earned,
-                finalSession.reservedOccurrenceId, attributed.takeIf { finalSession.reservedOccurrenceId != null })
+            val saved = dao.getSetsForSession(sessionId)
+            val confirmations = dataStore.setLoadConfirmationsFlow.first()
+            val report = WorkoutReports.calculate(SavedWorkoutFacts(trainingSession, saved),
+                dao.getWorkoutRecordHistory(sessionId, trainingSession.date), confirmations,
+                java.time.LocalDate.parse(trainingSession.date), completedAt)
+            val verified = ReceiptRepRecords.snapshot(report.records, saved)
+            val result = buildReceipt(trainingSession, saved, earned, finalSession.reservedOccurrenceId,
+                attributed.takeIf { finalSession.reservedOccurrenceId != null }, verified)
+            // Stage the exact source-linked receipt inside the Room transaction. A rollback
+            // leaves no committed session ID, so an orphan journal cannot be recovered.
+            dataStore.stageWorkoutReceipt(sessionId, gson.toJson(result.copy(savedSets = emptyList())))
+            result
         }
 
         // A cleanup failure must not be reported as a failed database save.
@@ -1138,7 +1148,9 @@ data class SessionCommitResult(
     val isPartial: Boolean = false,
     val savedSets: List<ExerciseSet> = emptyList(),
     val reservedOccurrenceId: String? = null,
-    val reservationCredited: Boolean? = null
+    val reservationCredited: Boolean? = null,
+    // Null means a historical receipt predates source-linked rep-record evidence.
+    val verifiedRepRecords: List<ReceiptRepRecord>? = null
 ) {
     companion object {
         fun empty() = SessionCommitResult("", 0, 0.0, 0, emptyList(), "")

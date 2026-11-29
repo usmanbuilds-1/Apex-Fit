@@ -286,6 +286,22 @@ interface FitnessDao {
     """)
     fun observeWorkoutRecordHistory(sessionId: String, endDate: String): Flow<List<AnalyticsWorkingSet>>
 
+    @Query("""
+        SELECT es.*, ts.date AS analyticsDate, ts.sessionType AS analyticsSessionType,
+               ts.completed AS analyticsSessionCompleted, ts.status AS analyticsStatus,
+               ts.started_at AS analyticsStartedAt, ts.completed_at AS analyticsCompletedAt,
+               ts.training_format AS analyticsTrainingFormat,
+               COALESCE(e.secondary_muscles, '[]') AS analyticsSecondaryMuscles,
+               (e.id IS NOT NULL) AS analyticsCatalogPresent
+        FROM exercise_sets es JOIN workout_sessions ts ON es.sessionId = ts.id
+        LEFT JOIN exercises e ON e.id = es.exerciseId
+        WHERE ts.date <= :endDate AND (ts.completed = 1 OR ts.status = 'partial')
+          AND es.completed = 1 AND es.isWarmup = 0 AND es.reps > 0
+          AND es.exerciseId IN (SELECT exerciseId FROM exercise_sets WHERE sessionId = :sessionId)
+        ORDER BY ts.date, ts.id, es.id
+    """)
+    suspend fun getWorkoutRecordHistory(sessionId: String, endDate: String): List<AnalyticsWorkingSet>
+
     @Query("SELECT * FROM exercise_sets ORDER BY sessionId, id")
     suspend fun getAllExerciseSetsForExport(): List<ExerciseSet>
 

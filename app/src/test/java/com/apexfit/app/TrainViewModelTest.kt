@@ -159,9 +159,11 @@ class TrainViewModelTest {
         manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Upper"),
             listOf(first, second), 70.0, 175.0, "kg")
         val id = requireNotNull(manager.activeSession.value).sessionId
+        val observation = com.apexfit.app.utils.SetObservation(10.0, 10, 2,
+            com.apexfit.app.utils.RecordedLoadBasis.TOTAL, "Rack A")
         val completion = listOf(
-            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true) },
-            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true) }
+            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true, observation = observation) },
+            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true, observation = observation) }
         ).awaitAll()
         assertEquals(1, completion.count { it })
         val saved = requireNotNull(manager.activeSession.value)
@@ -195,6 +197,20 @@ class TrainViewModelTest {
         assertEquals(1, dao.getTrainingSessionsStartedAt(saved.startTime).size)
         assertEquals(2, dao.getSetsForSession(id).size)
         assertNull(restoredManager.activeSession.value)
+        val verified = requireNotNull(receipts.first().verifiedRepRecords)
+        assertEquals(1, verified.size)
+        assertEquals("bench", verified.single().exerciseId)
+        assertEquals(10, verified.single().reps)
+        assertEquals(10_000L, verified.single().loadGrams)
+        assertEquals(verified, receipts.last().verifiedRepRecords)
+        // Recovery must read the original source-linked snapshot, not the legacy PR cache.
+        testScope?.cancel()
+        testScope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.SupervisorJob())
+        val recoveryManager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        recoveryManager.awaitRestoration()
+        assertEquals(verified, recoveryManager.recoveredReceipt.value?.verifiedRepRecords)
+        assertNull(recoveryManager.activeSession.value)
+        recoveryManager.dismissReceipt(id)
     }
 
     @Test
