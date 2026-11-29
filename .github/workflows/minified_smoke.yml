@@ -65,13 +65,28 @@ jobs:
           set -euo pipefail
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
-          sdkmanager "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
-          echo no | avdmanager create avd --force --name apexfit-smoke --package "system-images;android-35;google_apis;x86_64"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd apexfit-smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 300 adb wait-for-device
-          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
-          adb shell input keyevent 82
-          adb shell getconf PAGE_SIZE | tee "$RUNNER_TEMP/smoke-page-size.txt"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -d "$SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            echo "::error::Android SDK command-line tools missing under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          AVDMANAGER="$(dirname "$SDKMANAGER")/avdmanager"
+          test -x "$AVDMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
+          ADB="$SDK_ROOT/platform-tools/adb"
+          EMULATOR="$SDK_ROOT/emulator/emulator"
+          test -x "$ADB" && test -x "$EMULATOR"
+          printf '%s\n' "$(dirname "$SDKMANAGER")" "$SDK_ROOT/platform-tools" "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
+          "$AVDMANAGER" create avd --force --name apexfit-smoke --package "system-images;android-35;google_apis;x86_64" <<< no
+          "$EMULATOR" -accel-check
+          nohup "$EMULATOR" -avd apexfit-smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          export ADB
+          timeout 300 "$ADB" wait-for-device
+          timeout 300 bash -c 'until [[ "$("$ADB" shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          "$ADB" shell input keyevent 82
+          "$ADB" shell getconf PAGE_SIZE | tee "$RUNNER_TEMP/smoke-page-size.txt"
       - name: Run minified on-device persistence smoke tests
         run: ./gradlew :app:connectedReleaseAndroidTest -Papexfit.releaseSmoke=true --no-daemon --no-configuration-cache
       - name: Upload runtime evidence
@@ -88,5 +103,6 @@ jobs:
       - name: Clean disposable key and emulator
         if: always()
         run: |
-          adb emu kill || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -x "$SDK_ROOT/platform-tools/adb" ]]; then "$SDK_ROOT/platform-tools/adb" emu kill || true; fi
           rm -f "$RUNNER_TEMP/apexfit-smoke.jks"
