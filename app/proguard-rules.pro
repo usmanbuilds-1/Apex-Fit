@@ -50,3 +50,7 @@
 -keep class com.apexfit.app.data.ExerciseSet { *; }
 -keep class com.apexfit.app.utils.ConfirmedProgressionProposal { *; }
 -keep class com.apexfit.app.utils.SetVolumeAdjustment { *; }
+
+# The separately compiled instrumentation runner references this shared AndroidX
+# class by its original name. Preserve its API in the minified target APK.
+-keep class androidx.tracing.Trace { public *; }
