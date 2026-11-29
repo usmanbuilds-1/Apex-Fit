@@ -54,3 +54,10 @@
 # The separately compiled instrumentation runner references this shared AndroidX
 # class by its original name. Preserve its API in the minified target APK.
 -keep class androidx.tracing.Trace { public *; }
+
+# AndroidX Test's FileTestStorage/TestDirCalculator accesses Kotlin's lazy
+# facade from the tested APK. Preserve the facade and its implementation
+# parts (including inherited static factory methods) across the APK boundary.
+-keep class kotlin.LazyKt { *; }
+-keep class kotlin.LazyKt__* { *; }
+-keep interface kotlin.Lazy { *; }
