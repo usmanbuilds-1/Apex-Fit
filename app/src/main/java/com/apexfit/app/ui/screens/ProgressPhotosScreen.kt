@@ -24,6 +24,7 @@ import com.apexfit.app.data.PhotoPose
 import com.apexfit.app.data.ProgressPhoto
 import com.apexfit.app.data.ProgressPhotoStore
 import com.apexfit.app.ui.theme.ApexColors
+import com.apexfit.app.utils.LocalResetCoordinator
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -41,6 +42,7 @@ internal fun ProgressPhotosScreen(onBack: () -> Unit) {
     var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var pose by rememberSaveable { mutableStateOf(PhotoPose.OTHER) }
     var pendingDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingToken by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPose by rememberSaveable { mutableStateOf(PhotoPose.OTHER) }
     var first by rememberSaveable { mutableStateOf<String?>(null) }
     var second by rememberSaveable { mutableStateOf<String?>(null) }
@@ -57,12 +59,16 @@ internal fun ProgressPhotosScreen(onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         val selectedDate = pendingDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val selectedPose = pendingPose
+        val generation = LocalResetCoordinator.pickerGeneration(pendingToken)
         pendingDate = null
-        if (uri != null && selectedDate != null) {
+        pendingToken = null
+        if (uri != null && generation == null) {
+            error = "Local data or app session changed. Choose the photo again."
+        } else if (uri != null && selectedDate != null && generation != null) {
             busy = true
             error = null
             scope.launch {
-                try { store.add(uri, selectedDate, selectedPose); reload++ }
+                try { store.add(uri, selectedDate, selectedPose, generation); reload++ }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { error = "Photo could not be saved. Choose a supported image under 32 MB."; reload++ }
                 finally { busy = false }
@@ -88,6 +94,7 @@ internal fun ProgressPhotosScreen(onBack: () -> Unit) {
                 TextButton(enabled = parsed != null && parsed <= LocalDate.now() && !busy, onClick = {
                     pendingDate = parsed.toString()
                     pendingPose = pose
+                    pendingToken = LocalResetCoordinator.pickerToken()
                     adding = false
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) { Text("Choose photo") }
