@@ -17,3 +17,6 @@ No production release authorized. Record exact commit, artifact SHA-256, device 
 | Play Console | Owner verifies Data safety, health apps declaration, foreground service justification/demo, current target SDK requirements, listing and asset rights. |
 
 Outstanding owner actions: public legal URLs, upload key (never paste secrets in chat), verified media/font provenance, Play Console declarations and access to physical device. No tag until all blockers closed.
+
+## Minified CI smoke
+The new Minified release smoke workflow builds actual release APK/AAB with R8/resource shrinking, release lint, static ELF/ZIP and signature checks. Disposable 7-day CI certificate and reserved example.invalid legal URLs are test-only; no production secret, artifact distribution or Play upload. Only build evidence (mapping, signatures, checksums, lint) and runtime test results archived. It then targets the release build for instrumentation on an API 35 x86_64 emulator. Literal historical JSON fixtures exercise active-set, nested volume/progression proposal and receipt field names; real application initialization and Room same-day writes checked. Emulator page size recorded, not assumed 16 KB. Test instrumentation can change R8 keep behavior versus uninstrumented artifact, so production device/split QA remains open. No actual execution claim until CI reports results.
