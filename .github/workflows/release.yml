@@ -2,6 +2,8 @@ name: Release Build
 on:
   push:
     tags: ['v*']
+permissions:
+  contents: read
 jobs:
   release:
     name: Build Signed Release AAB
@@ -16,16 +18,38 @@ jobs:
           distribution: 'temurin'
           cache: gradle
       - run: chmod +x gradlew
-      - name: Decode Keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > keystore.jks
-      - name: Build Signed AAB
+      - name: Validate legal endpoints and decode upload keystore
         env:
-          KEYSTORE_PATH: keystore.jks
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
+          TERMS_URL: ${{ vars.TERMS_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          for url in "$PRIVACY_POLICY_URL" "$TERMS_URL"; do
+            [[ "$url" == https://* ]]
+            curl --fail --silent --show-error --location --max-time 30 --proto '=https' --proto-redir '=https' "$url" >/dev/null
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/apexfit-upload.jks"
+      - name: Build Signed AAB and lint release
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/apexfit-upload.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          CI: true
-        run: ./gradlew bundleRelease --no-daemon
+          PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
+          TERMS_URL: ${{ vars.TERMS_URL }}
+        run: ./gradlew :app:lintRelease :app:bundleRelease --no-daemon
+      - name: Verify signed bundle
+        run: |
+          set -euo pipefail
+          jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/apexfit-signature.txt"
+          grep -F "jar verified." "$RUNNER_TEMP/apexfit-signature.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: release-aab
           path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/apexfit-upload.jks"
