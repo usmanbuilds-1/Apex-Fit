@@ -145,6 +145,11 @@ class TrainViewModelTest {
     fun concurrentSetCompletionAndFinalSaveRemainIdempotentAcrossManagerRestoration() = runTest(testDispatcher) {
         val application = ApplicationProvider.getApplicationContext<Application>()
         val dao = testDb!!.fitnessDao()
+        // This integration test writes actual sets and PRs; their catalog foreign keys must exist.
+        dao.insertExercise(Exercise(id = "bench", name = "Bench", category = "Barbell",
+            primaryMuscle = "Chest", equipmentRequired = "Barbell"))
+        dao.insertExercise(Exercise(id = "row", name = "Row", category = "Barbell",
+            primaryMuscle = "Back", equipmentRequired = "Barbell"))
         val store = DataStoreManager.getInstance(application)
         val repository = com.apexfit.app.data.repository.FitnessRepositoryImpl(testDb!!, dao, store)
         val manager = WorkoutSessionManager(repository, store, testScope!!, dao, application)

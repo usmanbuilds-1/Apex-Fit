@@ -25,7 +25,10 @@ android {
 
     defaultConfig {
         applicationId = "com.apexfit.app"
-        minSdk = 24
+        // The separate white-box test APK runs on API 35. Avoid the java.time L8
+        // backport linkage boundary in that diagnostic variant only. The exact
+        // production APK is built and launched separately with minSdk 24.
+        minSdk = if (providers.gradleProperty("apexfit.releaseSmoke").orNull == "true") 26 else 24
         targetSdk = 36
         versionCode = gitCommitCount
         versionName = "1.0"
