@@ -78,6 +78,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            testProguardFiles("proguard-android-test.pro")
             // Never silently sign a production release with the debug certificate.
             signingConfig = if (!keystorePath.isNullOrBlank()) signingConfigs.getByName("release") else null
         }
