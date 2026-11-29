@@ -31,9 +31,22 @@ android {
     }
 
     val keystorePath = System.getenv("KEYSTORE_PATH")
-    val isCI = System.getenv("CI") != null
     val releaseRequested = gradle.startParameter.taskNames.any {
         it.contains("release", ignoreCase = true) || it.substringAfterLast(':') in listOf("build", "assemble", "bundle")
+    }
+
+    if (releaseRequested) {
+        require(!keystorePath.isNullOrBlank() && rootProject.file(keystorePath).isFile &&
+            !System.getenv("STORE_PASSWORD").isNullOrBlank() && !System.getenv("KEY_PASSWORD").isNullOrBlank()) {
+            "Release builds require a valid upload keystore and signing credentials."
+        }
+        for (key in listOf("PRIVACY_POLICY_URL", "TERMS_URL")) {
+            val url = System.getenv(key)?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            require(url?.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
+                url.toString().none { it == '"' || it == '\\' || it.isISOControl() }) {
+                "Release builds require an explicitly configured HTTPS $key."
+            }
+        }
     }
 
     signingConfigs {
@@ -42,9 +55,9 @@ android {
                 storeFile = file(it)
             }
         }
-        if (keystorePath != null) {
+        if (!keystorePath.isNullOrBlank()) {
             create("release") {
-                storeFile = file(keystorePath)
+                storeFile = rootProject.file(keystorePath)
                 storePassword = System.getenv("STORE_PASSWORD")
                 keyAlias = "upload"
                 keyPassword = System.getenv("KEY_PASSWORD")
@@ -58,13 +71,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (keystorePath != null) {
-                signingConfigs.getByName("release")
-            } else if (isCI && releaseRequested) {
-                error("Release build on CI requires KEYSTORE_PATH, STORE_PASSWORD, KEY_PASSWORD env vars.")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Never silently sign a production release with the debug certificate.
+            signingConfig = if (!keystorePath.isNullOrBlank()) signingConfigs.getByName("release") else null
         }
         debug {
         }
