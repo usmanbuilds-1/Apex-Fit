@@ -48,4 +48,17 @@ class ReadinessUiMappingTest {
         assertEquals("Some muscles need more training history", ui.confidence)
         assertEquals("Needs more training history", ui.factors.first().value)
     }
+
+    @Test fun incompleteAdvancedWorkloadCoverageDoesNotClaimRecovery() {
+        val ui = ReadinessScore(
+            overallPercent = 90, label = "Readiness estimate unavailable", colorHex = "#7192D3",
+            recommendation = "Extended-set workload not modelled.", muscleDetails = listOf(MuscleReadinessDetail("Chest", 90, 5, "full")),
+            systemicReadiness = 90, nutritionScore = null, sleepScore = null, acrModifier = 1.0,
+            dataConfidence = "limited - advanced workload not modelled", finalScore = null
+        ).toUi()
+        assertFalse(ui.estimateAvailable)
+        assertEquals("Extended-set workload not modelled", ui.factors.first().value)
+        assertEquals("neutral", ui.factors.first().impact)
+        assertEquals("neutral", ui.factors.last().impact)
+    }
 }

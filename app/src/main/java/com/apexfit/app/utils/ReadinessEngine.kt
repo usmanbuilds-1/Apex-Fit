@@ -295,6 +295,7 @@ object ReadinessFinal {
         val systemicHistory = mutableListOf<SystemicFatigueCalculator.SystemicSnapshot>()
         val systemicPastSessionDoses = ArrayList<Double>(completedLast30.size)
 
+        var unsupportedAdvancedWork = false
         val seenSetIds = mutableSetOf<Long>()
         for (session in completedLast30) {
             val daysAgo = trainingSessionAgeDays(session, nowMs)
@@ -311,9 +312,16 @@ object ReadinessFinal {
                 val secondaryTotalPct = secondaries.sumOf { it.second }
 
                 for (set in exercise.sets) {
-                    if (!TrainingEvidence.isWorkingSet(set) ||
-                        (set.setCompletedAt ?: 0L) > nowMs ||
+                    if ((set.setCompletedAt ?: 0L) > nowMs ||
                         (set.id > 0 && !seenSetIds.add(set.id))) continue
+                    // Extended bouts have no validated mapping to the current
+                    // RPE/load-based decay model. Do not present an incomplete
+                    // estimate as calibrated recovery or treat extra reps as sets.
+                    if (set.completed && !set.isWarmup && AdvancedSets.isExtended(set)) {
+                        unsupportedAdvancedWork = true
+                        continue
+                    }
+                    if (!TrainingEvidence.isWorkingSet(set)) continue
 
                     // 1) Muscle fatigue dose & secondary muscle distributions
                     val dose = FatigueDoseCalculator.doseForSet(
@@ -406,7 +414,7 @@ object ReadinessFinal {
             }
         }
 
-        return calculate(
+        val result = calculate(
             totalCompletedSessions = totalCompletedSessions,
             todaysMuscleGroups = todaysMuscleGroups,
             muscleFatigueHistory = muscleFatigueHistory,
@@ -419,6 +427,12 @@ object ReadinessFinal {
             metadata = metadata,
             tauOverrides = tauOverrides
         )
+        return if (unsupportedAdvancedWork) result.copy(
+            label = "Readiness estimate unavailable",
+            recommendation = "Recent extended-set workload is not covered by this readiness model. Use soreness, energy and warm-up performance to choose your effort.",
+            dataConfidence = "limited - advanced workload not modelled",
+            finalScore = null
+        ) else result
     }
 
     fun calculate(

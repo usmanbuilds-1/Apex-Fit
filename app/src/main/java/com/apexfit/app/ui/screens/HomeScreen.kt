@@ -505,7 +505,7 @@ private fun TodayWorkoutCard(
                 ) {
                     if (readiness == null) {
                         Text("Building readiness baseline", color = TextMuted, fontSize = 13.sp)
-                    } else if (readiness.label.contains("baseline", ignoreCase = true)) {
+                    } else if (!readiness.estimateAvailable || readiness.label.contains("baseline", ignoreCase = true)) {
                         Text(readiness.label, color = TextMuted, fontSize = 13.sp)
                     } else {
                         Text(

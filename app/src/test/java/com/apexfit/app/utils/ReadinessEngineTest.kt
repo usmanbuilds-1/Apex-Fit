@@ -234,4 +234,25 @@ class ReadinessEngineTest {
         assertEquals(MuscleRecoveryData.tauFor("Chest"), MuscleRecoveryData.tauFor("Chest", Double.NaN), 0.0)
     }
 
+
+    @Test fun extendedWorkDoesNotProduceUnsupportedRecoveryEstimate() {
+        val initial = com.apexfit.app.data.ExerciseSet(weight = 20.0, reps = 10, rpe = 8, completed = true)
+        val details = AdvancedSetDetails(AdvancedSetKind.REST_PAUSE, SetOutcome.UNKNOWN,
+            listOf(SetContinuation(20.0, 3, 20, SetOutcome.UNKNOWN)))
+        val extended = initial.copy(advancedDetails = AdvancedSets.encode(20.0, details))
+        val sessions = (0..3).map { day ->
+            com.apexfit.app.data.RichTrainingSession(date = getDateDaysAgo(day),
+                sessionType = "Upper", completed = true,
+                exercises = listOf(com.apexfit.app.data.ExerciseLog("curl", "Curl", "Biceps", listOf(initial))))
+        }
+        fun score(set: com.apexfit.app.data.ExerciseSet) = ReadinessFinal.buildReadinessInputs(
+            completedSessions = sessions + com.apexfit.app.data.RichTrainingSession(date = getCurrentDate(),
+                sessionType = "Partial", completed = false, savedPartial = true,
+                exercises = listOf(com.apexfit.app.data.ExerciseLog("curl", "Curl", "Biceps", listOf(set)))),
+            nutritionLog = emptyList(), bodyWeightKg = 70.0, calorieTarget = 2000)
+        assertNotNull(score(initial).finalScore)
+        assertNull(score(extended).finalScore)
+        assertEquals("limited - advanced workload not modelled", score(extended).dataConfidence)
+        assertNull(score(extended.copy(advancedDetails = "invalid")).finalScore)
+    }
 }
