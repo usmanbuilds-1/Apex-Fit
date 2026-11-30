@@ -32,6 +32,56 @@ class ApexFitApplication : Application(), Configuration.Provider {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @javax.inject.Inject lateinit var resetManager: dagger.Lazy<WorkoutSessionManager>
+
+    enum class StartupState { LOADING, READY, FAILED }
+    private val _startupState = kotlinx.coroutines.flow.MutableStateFlow(StartupState.LOADING)
+    val startupState: kotlinx.coroutines.flow.StateFlow<StartupState> = _startupState
+
+    fun retryPendingReset() = initializeLocalData()
+
+    private val initializing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun initializeLocalData() {
+        if (!initializing.compareAndSet(false, true)) return
+        _startupState.value = StartupState.LOADING
+        appScope.launch {
+            try {
+                com.apexfit.app.utils.LocalDataGate.exclusive {
+                    if (!com.apexfit.app.utils.LocalResetCoordinator.recoverLocked(this@ApexFitApplication) { resetManager.get() }) {
+                        _startupState.value = StartupState.FAILED
+                        return@exclusive
+                    }
+                    val app = this@ApexFitApplication
+                    val store = DataStoreManager.getInstance(app)
+                    // One preference snapshot for the common already-initialized path.
+                    val flags = store.startupFlags()
+                    if (flags.seedVersion < SeedService.CURRENT_SEED_VERSION) SeedService.seed(app)
+                    if (!flags.weightsNormalized) store.normalizeDataStoreWeights()
+                    val db = AppDatabase.getDatabase(app)
+                    if (!flags.setsCanonicalized) store.canonicalizeExerciseSetWeightsIfNeeded(db.fitnessDao(), false, db)
+                    if (!flags.plansCanonicalized) store.canonicalizePlanExerciseWeightsIfNeeded(db.fitnessDao(), false, db)
+                    com.apexfit.app.utils.ScheduleLedger.ensureBaseline(db)
+                    _startupState.value = StartupState.READY
+                    // Nonessential maintenance follows the data-readiness boundary.
+                    try { com.apexfit.app.utils.SecureUserExport.cleanupStale(app) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Log.w("ApexFitApplication", "Export cleanup incomplete") }
+                    try { CoachingScheduler.schedule6AmDailyCoachingTask(app) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Log.w("ApexFitApplication", "Data ready; coaching scheduling unavailable") }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.e("ApexFitApplication", "Local initialization failed")
+                _startupState.value = StartupState.FAILED
+            } finally {
+                initializing.set(false)
+            }
+        }
+    }
+
     override fun onCreate() {
         if (BuildConfig.DEBUG) {
             android.os.StrictMode.setThreadPolicy(
@@ -54,44 +104,12 @@ class ApexFitApplication : Application(), Configuration.Provider {
 
         com.apexfit.app.utils.WorkoutActiveNotification.createChannel(this)
 
-        // Startup initialization: seed exercises and schedule coaching sequentially
-        if (Build.FINGERPRINT == "robolectric") return
-        appScope.launch {
-            val dataStore = DataStoreManager.getInstance(app)
-
-            // Seeding check
-            try {
-                val seedVersion = dataStore.exerciseSeedVersionFlow.firstOrNull() ?: 0
-                if (seedVersion < SeedService.CURRENT_SEED_VERSION) {
-                    SeedService.seed(app)
-                }
-            } catch (e: Exception) {
-                Log.e("ApexFitApplication", "Seeding failed", e)
-            }
-
-            // Weight normalization (sequential, not parallel)
-            try {
-                val alreadyNormalized = dataStore.weightsNormalizedFlow.first()
-                if (!alreadyNormalized) {
-                    dataStore.normalizeDataStoreWeights()
-                }
-
-                // AUDIT FIX (BUG-V4-015): canonicalize exercise_set and PR weights for
-                // users who had lb data stored by a pre-v21 build.
-                val dao = AppDatabase.getDatabase(app).fitnessDao()
-                val isImperial = dataStore.unitsFlow.first()
-                    .lowercase() in listOf("lb", "lbs")
-                dataStore.canonicalizeExerciseSetWeightsIfNeeded(dao, isImperial)
-
-                // FIX (§9 item 5): canonicalize plan_exercises weights on first v22 launch
-                dataStore.canonicalizePlanExerciseWeightsIfNeeded(dao, isImperial)
-
-                CoachingScheduler.schedule6AmDailyCoachingTask(app)
-                Log.i("ApexFitApplication", "Coaching task scheduled")
-            } catch (e: Exception) {
-                Log.e("ApexFitApplication", "Failed to schedule coaching", e)
-            }
+        if (Build.FINGERPRINT == "robolectric") {
+            com.apexfit.app.utils.LocalResetCoordinator.readyForTests()
+            _startupState.value = StartupState.READY
+            return
         }
+        initializeLocalData()
     }
 
     private fun createNotificationChannels() {

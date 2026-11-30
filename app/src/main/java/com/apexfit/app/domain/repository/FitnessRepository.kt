@@ -13,10 +13,13 @@ interface FitnessRepository {
     val recent90DaySessionsFlow: StateFlow<List<TrainingSession>>
     val recent90DaySetsFlow: StateFlow<List<ExerciseSet>>
     val richSessionsFlow: StateFlow<List<RichTrainingSession>>
+    val trainingExposureFlow: StateFlow<List<RichTrainingSession>> get() = richSessionsFlow
     val weightEntriesFlow: StateFlow<List<WeightEntry>>
     val nutritionEntriesFlow: StateFlow<List<NutritionEntry>>
     val sessionReadinessFlow: StateFlow<UiSessionReadiness?>
     val sharedTargetsFlow: Flow<NutritionTargets>
+    val todayWorkoutChoiceFlow: Flow<com.apexfit.app.utils.TodayWorkoutChoice?>
+        get() = kotlinx.coroutines.flow.flowOf(null)
     val todayExercisesFlow: StateFlow<List<PlanExercise>>
     val complianceScoresFlow: StateFlow<UiComplianceResult>
     val streakResultFlow: StateFlow<StreakResult>

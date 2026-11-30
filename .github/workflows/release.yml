@@ -2,6 +2,8 @@ name: Release Build
 on:
   push:
     tags: ['v*']
+permissions:
+  contents: read
 jobs:
   release:
     name: Build Signed Release AAB
@@ -16,16 +18,56 @@ jobs:
           distribution: 'temurin'
           cache: gradle
       - run: chmod +x gradlew
-      - name: Decode Keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > keystore.jks
-      - name: Build Signed AAB
+      - name: Validate legal endpoints and decode upload keystore
         env:
-          KEYSTORE_PATH: keystore.jks
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
+          TERMS_URL: ${{ vars.TERMS_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          for url in "$PRIVACY_POLICY_URL" "$TERMS_URL"; do
+            [[ "$url" == https://* ]]
+            curl --fail --silent --show-error --location --max-time 30 --proto '=https' --proto-redir '=https' "$url" >/dev/null
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/apexfit-upload.jks"
+      - name: Scan resolved runtime dependencies
+        run: |
+          ./gradlew :app:inventoryRuntimeDependencies --no-daemon --no-configuration-cache
+          python3 tools/audit_runtime_dependencies.py app/build/reports/security/runtime-dependencies.tsv app/build/reports/security/osv-report.json
+      - name: Upload dependency audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dependency-audit
+          path: app/build/reports/security/
+      - name: Build Signed AAB and lint release
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/apexfit-upload.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          CI: true
-        run: ./gradlew bundleRelease --no-daemon
+          PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
+          TERMS_URL: ${{ vars.TERMS_URL }}
+        run: ./gradlew :app:lintRelease :app:bundleRelease --no-daemon
+      - name: Verify production native ELF alignment
+        run: python3 tools/check_native_alignment.py app/build/outputs/bundle/release/app-release.aab app/build/reports/security/release-native-alignment.json
+      - name: Upload production native alignment report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-native-alignment
+          path: app/build/reports/security/release-native-alignment.json
+      - name: Verify signed bundle
+        run: |
+          set -euo pipefail
+          jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/apexfit-signature.txt"
+          grep -F "jar verified." "$RUNNER_TEMP/apexfit-signature.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: release-aab
           path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/apexfit-upload.jks"

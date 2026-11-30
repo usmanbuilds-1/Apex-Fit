@@ -1,3 +1,7 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -13,12 +17,18 @@ android {
         isIgnoreExitValue = true
     }.standardOutput.asText.get().trim().toIntOrNull() ?: 1
 
+    // CI-only instrumentation target; default builds retain debug instrumentation.
+    testBuildType = if (providers.gradleProperty("apexfit.releaseSmoke").orNull == "true") "release" else "debug"
+
     namespace = "com.apexfit.app"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.apexfit.app"
-        minSdk = 24
+        // The separate white-box test APK runs on API 35. Avoid the java.time L8
+        // backport linkage boundary in that diagnostic variant only. The exact
+        // production APK is built and launched separately with minSdk 24.
+        minSdk = if (providers.gradleProperty("apexfit.releaseSmoke").orNull == "true") 26 else 24
         targetSdk = 36
         versionCode = gitCommitCount
         versionName = "1.0"
@@ -31,9 +41,22 @@ android {
     }
 
     val keystorePath = System.getenv("KEYSTORE_PATH")
-    val isCI = System.getenv("CI") != null
     val releaseRequested = gradle.startParameter.taskNames.any {
         it.contains("release", ignoreCase = true) || it.substringAfterLast(':') in listOf("build", "assemble", "bundle")
+    }
+
+    if (releaseRequested) {
+        require(!keystorePath.isNullOrBlank() && rootProject.file(keystorePath).isFile &&
+            !System.getenv("STORE_PASSWORD").isNullOrBlank() && !System.getenv("KEY_PASSWORD").isNullOrBlank()) {
+            "Release builds require a valid upload keystore and signing credentials."
+        }
+        for (key in listOf("PRIVACY_POLICY_URL", "TERMS_URL")) {
+            val url = System.getenv(key)?.let { runCatching { URI(it) }.getOrNull() }
+            require(url?.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null &&
+                url.toString().none { it == '"' || it == '\\' || it.isISOControl() }) {
+                "Release builds require an explicitly configured HTTPS $key."
+            }
+        }
     }
 
     signingConfigs {
@@ -42,9 +65,9 @@ android {
                 storeFile = file(it)
             }
         }
-        if (keystorePath != null) {
+        if (!keystorePath.isNullOrBlank()) {
             create("release") {
-                storeFile = file(keystorePath)
+                storeFile = rootProject.file(keystorePath)
                 storePassword = System.getenv("STORE_PASSWORD")
                 keyAlias = "upload"
                 keyPassword = System.getenv("KEY_PASSWORD")
@@ -58,13 +81,14 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (keystorePath != null) {
-                signingConfigs.getByName("release")
-            } else if (isCI && releaseRequested) {
-                error("Release build on CI requires KEYSTORE_PATH, STORE_PASSWORD, KEY_PASSWORD env vars.")
-            } else {
-                signingConfigs.getByName("debug")
+            // White-box instrumentation links to APIs otherwise removed from the target APK.
+            // Never apply this extra ABI to an ordinary production release.
+            if (providers.gradleProperty("apexfit.releaseSmoke").orNull == "true") {
+                proguardFiles("proguard-release-smoke-target.pro")
             }
+            testProguardFiles("proguard-android-test.pro")
+            // Never silently sign a production release with the debug certificate.
+            signingConfig = if (!keystorePath.isNullOrBlank()) signingConfigs.getByName("release") else null
         }
         debug {
         }
@@ -118,7 +142,7 @@ dependencies {
     "screenshotTestImplementation"(platform(libs.androidx.compose.bom))
     "screenshotTestImplementation"(libs.androidx.compose.ui.tooling)
     "screenshotTestImplementation"("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -163,4 +187,30 @@ dependencies {
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
     implementation("androidx.hilt:hilt-work:1.2.0")
     ksp("androidx.hilt:hilt-compiler:1.2.0")
+}
+
+
+// Inventory the resolved runtime graph, not just declared catalog versions.
+tasks.register("inventoryRuntimeDependencies") {
+    val output = layout.buildDirectory.file("reports/security/runtime-dependencies.tsv")
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+    notCompatibleWithConfigurationCache("Resolves the current dependency graph")
+    doLast {
+        val lines = sortedSetOf<String>()
+        for (variant in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
+            val result = configurations.getByName(variant).incoming.resolutionResult
+            check(result.allDependencies.none { it is UnresolvedDependencyResult }) {
+                "Unresolved dependencies in $variant"
+            }
+            result.allComponents.mapNotNull {
+                it.id as? ModuleComponentIdentifier
+            }.forEach { id -> lines += "$variant\t${id.group}:${id.module}\t${id.version}" }
+        }
+        check(lines.isNotEmpty()) { "Runtime inventory is empty" }
+        output.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(lines.joinToString("\n", postfix = "\n"))
+        }
+    }
 }

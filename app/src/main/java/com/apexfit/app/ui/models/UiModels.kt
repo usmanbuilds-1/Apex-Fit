@@ -50,7 +50,11 @@ data class UiExerciseSet(
     val exerciseId: String = "",
     val repsInReserve: Int = 2,
     val effectiveSetValue: Double = 0.0,
-    val restTaken: Int = 0
+    val restTaken: Int = 0,
+    val occurrenceIndex: Int? = null,
+    val setNumber: Int? = null,
+    val advancedDetails: String? = null,
+    val weightUnit: String = "kg"
 )
 
 @Immutable
@@ -141,7 +145,11 @@ fun com.apexfit.app.data.ExerciseSet.toUi(): UiExerciseSet = UiExerciseSet(
     exerciseId = this.exerciseId,
     repsInReserve = this.repsInReserve,
     effectiveSetValue = try { com.apexfit.app.utils.ProgressionEngine.calculateEffectiveSetValue(rpe) } catch(e: Exception) { 0.0 },
-    restTaken = this.restTaken
+    restTaken = this.restTaken,
+    occurrenceIndex = this.occurrenceIndex,
+    setNumber = this.setNumber,
+    advancedDetails = this.advancedDetails,
+    weightUnit = this.weightUnit
 )
 
 fun com.apexfit.app.data.TrainingSession.toUi(): UiTrainingSession = UiTrainingSession(
@@ -291,7 +299,12 @@ data class UiComplianceResult(
     val protein: Int,
     val training: Int,
     val overall: Int,
-    val weakestDay: String?
+    val weakestDay: String?,
+    val confirmedNutritionDays: Int = 0,
+    val evaluatedDays: Int = 0,
+    val nutritionCoverage: Int = 0,
+    val nutritionComparisonAvailable: Boolean = false,
+    val trainingComparisonAvailable: Boolean = false
 )
 
 @Immutable
@@ -327,7 +340,8 @@ data class UiSessionReadiness(
     val prediction: String,
     val recommendation: String,
     val factors: ImmutableList<UiReadinessFactor> = persistentListOf(),
-    val confidence: String? = null
+    val confidence: String? = null,
+    val estimateAvailable: Boolean = true
 )
 
 fun com.apexfit.app.utils.ComplianceResult.toUi(): UiComplianceResult = UiComplianceResult(
@@ -335,7 +349,12 @@ fun com.apexfit.app.utils.ComplianceResult.toUi(): UiComplianceResult = UiCompli
     protein = this.protein,
     training = this.training,
     overall = this.overall,
-    weakestDay = this.weakestDay
+    weakestDay = this.weakestDay,
+    confirmedNutritionDays = this.confirmedNutritionDays,
+    evaluatedDays = this.evaluatedDays,
+    nutritionCoverage = this.nutritionCoverage,
+    nutritionComparisonAvailable = this.nutritionComparisonAvailable,
+    trainingComparisonAvailable = this.trainingComparisonAvailable
 )
 
 fun UiComplianceResult.toData(): com.apexfit.app.utils.ComplianceResult = com.apexfit.app.utils.ComplianceResult(
@@ -343,7 +362,12 @@ fun UiComplianceResult.toData(): com.apexfit.app.utils.ComplianceResult = com.ap
     protein = this.protein,
     training = this.training,
     overall = this.overall,
-    weakestDay = this.weakestDay
+    weakestDay = this.weakestDay,
+    confirmedNutritionDays = this.confirmedNutritionDays,
+    evaluatedDays = this.evaluatedDays,
+    nutritionCoverage = this.nutritionCoverage,
+    nutritionComparisonAvailable = this.nutritionComparisonAvailable,
+    trainingComparisonAvailable = this.trainingComparisonAvailable
 )
 
 fun com.apexfit.app.utils.FatigueResult.toUi(): UiFatigueResult = UiFatigueResult(
@@ -400,24 +424,25 @@ fun com.apexfit.app.utils.SessionReadiness.toUi(): UiSessionReadiness = UiSessio
 )
 
 fun com.apexfit.app.utils.ReadinessScore.toUi(): UiSessionReadiness {
-    val predictionText = "A rough estimate from logged training and nutrition, not a measurement of recovery. Consider sleep, stress, soreness and how you feel."
+    val unsupportedAdvancedWork = this.dataConfidence == "limited - advanced workload not modelled"
+    val predictionText = "A training-history estimate, not a measurement of recovery. Consider sleep, stress, soreness and warm-up performance."
 
     val factorList = mutableListOf<UiReadinessFactor>()
     factorList.add(UiReadinessFactor(
         name = "Systemic training load",
-        impact = if (this.systemicReadiness >= 70) "positive" else if (this.systemicReadiness >= 50) "neutral" else "negative",
-        value = readinessBand(this.systemicReadiness)
+        impact = if (this.finalScore == null) "neutral" else if (this.systemicReadiness >= 70) "positive" else if (this.systemicReadiness >= 50) "neutral" else "negative",
+        value = if (unsupportedAdvancedWork) "Extended-set workload not modelled" else if (this.finalScore == null) "Needs more training history" else readinessBand(this.systemicReadiness)
     ))
     factorList.add(UiReadinessFactor(
-        name = "Logged nutrition",
-        impact = if (this.nutritionScore >= 70) "positive" else if (this.nutritionScore >= 50) "neutral" else "negative",
-        value = readinessBand(this.nutritionScore)
+        name = "Nutrition and well-being",
+        impact = "neutral",
+        value = "Not measured by this estimate"
     ))
     this.muscleDetails.forEach { md ->
         factorList.add(UiReadinessFactor(
             name = "${md.muscleGroup.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }} Recovery",
-            impact = if (md.readinessPercent >= 70) "positive" else if (md.readinessPercent >= 50) "neutral" else "negative",
-            value = if (md.confidence == "none") "Needs more training history" else "${md.dataPoints} logged exposures"
+            impact = if (this.finalScore == null || md.confidence == "none") "neutral" else if (md.readinessPercent >= 70) "positive" else if (md.readinessPercent >= 50) "neutral" else "negative",
+            value = if (unsupportedAdvancedWork) "Incomplete model coverage" else if (md.confidence == "none") "Needs more training history" else "${md.dataPoints} logged exposures"
         ))
     }
 
@@ -428,11 +453,12 @@ fun com.apexfit.app.utils.ReadinessScore.toUi(): UiSessionReadiness {
         prediction = predictionText,
         recommendation = this.recommendation,
         factors = factorList.toPersistentList(),
-        confidence = if (this.dataConfidence == "full") {
-            "Recent muscle history is available"
-        } else {
-            "Some muscles need more training history"
-        }
+        confidence = when {
+            unsupportedAdvancedWork -> "Recent extended-set workload is not covered by the readiness model"
+            this.dataConfidence == "full" -> "Recent muscle history is available"
+            else -> "Some muscles need more training history"
+        },
+        estimateAvailable = this.finalScore != null
     )
 }
 

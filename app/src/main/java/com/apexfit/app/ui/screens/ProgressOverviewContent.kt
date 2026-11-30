@@ -43,7 +43,10 @@ internal fun ProgressOverviewContent(
     onOpenMeasurements: () -> Unit,
     onOpenVolume: () -> Unit,
     onOpenRecovery: () -> Unit,
-    onOpenFatigue: () -> Unit
+    onOpenFatigue: () -> Unit,
+    onOpenStrength: (() -> Unit)? = null,
+    onOpenCalendar: (() -> Unit)? = null,
+    onOpenGoals: (() -> Unit)? = null
 ) {
     val rawHistory = (weights as? UiState.Success)?.data.orEmpty()
     val latest = remember(rawHistory) { rawHistory.maxWithOrNull(com.apexfit.app.utils.BodyWeightHistory.uiChronological) }
@@ -106,49 +109,13 @@ internal fun ProgressOverviewContent(
             }
         }
         HorizontalDivider(color = ApexColors.BorderSubtle)
-        Text("Strength", style = MaterialTheme.typography.titleLarge)
-        val recentRecords = remember(strengthRecords) {
-            strengthRecords.groupBy { it.record.exerciseId }
-                .mapNotNull { (_, entries) ->
-                    entries.maxWithOrNull(compareBy<PersonalRecordWithName> { it.record.date }
-                        .thenBy {
-                            when (it.record.type) {
-                                "estimated_1rm" -> 3
-                                "max_weight" -> 2
-                                else -> 1
-                            }
-                        })
-                }
-                .sortedByDescending { it.record.date }
-                .take(2)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Strength", style = MaterialTheme.typography.titleLarge)
+            if (onOpenStrength != null) TextButton(onClick = onOpenStrength) { Text("Records & trends") }
         }
-        if (recentRecords.isEmpty()) {
-            Text("No personal records logged yet.", color = ApexColors.TextSecondary)
-        } else {
-            recentRecords.forEachIndexed { index, entry ->
-                val record = entry.record
-                val label = when (record.type) {
-                    "max_weight" -> "Heaviest set"
-                    "estimated_1rm" -> "Estimated 1RM"
-                    "volume" -> "Session volume"
-                    else -> record.type.replace('_', ' ')
-                }
-                val suffix = if (record.type == "volume") "$units × reps" else units
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(entry.displayName ?: record.exerciseId, style = MaterialTheme.typography.titleMedium)
-                        Text(label, color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("${record.value.toDisplayWeight(units)} $suffix", style = ApexTextStyles.dataMedium)
-                        Text(com.apexfit.app.utils.DateTimeUtils.formatDateForDisplay(record.date),
-                            color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (index < recentRecords.lastIndex) HorizontalDivider(color = ApexColors.BorderSubtle)
-            }
-        }
+        Text("Compare confirmed records by exercise, rep count and equipment setup.",
+            color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
         HorizontalDivider(color = ApexColors.BorderSubtle)
         Text("Consistency", style = MaterialTheme.typography.titleLarge)
         val week = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
@@ -172,8 +139,8 @@ internal fun ProgressOverviewContent(
         HorizontalDivider(color = ApexColors.BorderSubtle)
         Text("Recovery", style = MaterialTheme.typography.titleLarge)
         when (recovery) {
-            UiState.Loading -> Text("Loading recovery estimates…", color = ApexColors.TextSecondary)
-            is UiState.Error -> Text("Recovery estimates are unavailable.", color = ApexColors.Alert)
+            UiState.Loading -> Text("Loading training history…", color = ApexColors.TextSecondary)
+            is UiState.Error -> Text("Training history is unavailable.", color = ApexColors.Alert)
             is UiState.Success -> {
                 val recentMuscles = remember(recovery.data) {
                     recovery.data.mapNotNull { status ->
@@ -181,20 +148,20 @@ internal fun ProgressOverviewContent(
                     }.sortedByDescending { it.first }.take(3).map { it.second }
                 }
                 if (recentMuscles.isEmpty()) {
-                    Text("Log a completed workout to see recovery estimates.", color = ApexColors.TextSecondary)
+                    Text("Log a completed workout to see muscle training history.", color = ApexColors.TextSecondary)
                 } else {
                     recentMuscles.forEachIndexed { index, status ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(status.muscleGroup, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                if (status.hoursRemaining > 0) "Recovering · ~${status.hoursRemaining} hr" else "Ready",
+                                "Last trained ${com.apexfit.app.utils.DateTimeUtils.formatDateForDisplay(status.lastTrainedDate)}",
                                 color = ApexColors.TextSecondary
                             )
                         }
                         if (index < recentMuscles.lastIndex) HorizontalDivider(color = ApexColors.BorderSubtle)
                     }
-                    Text("Recovery times are estimates from recent training.",
+                    Text("Training dates do not establish recovery.",
                         color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -202,10 +169,14 @@ internal fun ProgressOverviewContent(
         HorizontalDivider(color = ApexColors.BorderSubtle)
         Text("Explore", style = MaterialTheme.typography.titleLarge)
         listOf(
-            "Personal records" to onOpenRecords, "Measurements" to onOpenMeasurements,
+            "Legacy record archive" to onOpenRecords, "Measurements" to onOpenMeasurements,
             "Workout history" to onOpenHistory, "Training volume" to onOpenVolume,
             "Muscle recovery" to onOpenRecovery, "Fatigue & deload" to onOpenFatigue
-        ).forEach { (label, action) ->
+        ).let { actions ->
+            if (onOpenCalendar != null) actions + ("Training calendar" to onOpenCalendar) else actions
+        }.let { actions ->
+            if (onOpenGoals != null) actions + ("Custom goals" to onOpenGoals) else actions
+        }.forEach { (label, action) ->
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = action),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(label, style = MaterialTheme.typography.titleMedium)

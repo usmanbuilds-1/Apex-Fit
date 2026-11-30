@@ -23,7 +23,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apexfit.app.FitnessViewModel
 import com.apexfit.app.SessionCommitResult
 import com.apexfit.app.WorkoutExecutionViewModel
-import com.apexfit.app.data.PersonalRecord
+import com.apexfit.app.utils.RecordedLoadBasis
+import com.apexfit.app.utils.TrainingFormat
 import com.apexfit.app.ui.models.UiExerciseSet
 import com.apexfit.app.ui.theme.ApexIcons
 import com.apexfit.app.ui.theme.ApexColors
@@ -39,16 +40,18 @@ internal fun SessionCompleteSheet(
     onDismiss: () -> Unit,
     initiallyShowDetails: Boolean = false
 ) {
-    val workingSets = remember(sessionSets) { sessionSets.filter { it.completed && !it.isWarmup } }
+    val workingSets = remember(sessionSets) { sessionSets.filter(::isReceiptWorkingSet) }
+    val excludedWorkingSets = sessionSets.count { it.completed && !it.isWarmup && !isReceiptWorkingSet(it) }
     val names = remember(workingSets) { workingSets.associate { it.exerciseId to it.exerciseName } }
     val exerciseSummaries = remember(sessionSets) { summarizeCompletedExercises(sessionSets) }
     val totalRestSeconds = remember(sessionSets) { totalActualRestSeconds(sessionSets) }
+    val verifiedRecords = receipt.verifiedRepRecords.orEmpty()
     val preview = LocalInspectionMode.current
-    var reveal by rememberSaveable(receipt.sessionId) { mutableStateOf(preview && receipt.records.isNotEmpty()) }
+    var reveal by rememberSaveable(receipt.sessionId) { mutableStateOf(preview && verifiedRecords.isNotEmpty()) }
     var showDetails by rememberSaveable(receipt.sessionId) { mutableStateOf(initiallyShowDetails) }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(receipt.sessionId) {
-        if (!preview && !reveal && receipt.records.isNotEmpty()) {
+        if (!preview && !reveal && verifiedRecords.isNotEmpty()) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             reveal = true
         }
@@ -80,19 +83,34 @@ internal fun SessionCompleteSheet(
                 )
             }
             val duration = if (receipt.durationMinutes > 0) "${receipt.durationMinutes} min · " else ""
-            Text("$duration${receipt.setsCompleted} working sets", color = ApexColors.TextSecondary)
-            Text("Total rest ${formatReceiptDuration(totalRestSeconds)}", color = ApexColors.TextSecondary)
+            Text("$duration${receipt.setsCompleted} working sets · ${receiptWorkingReps(sessionSets)} working reps", color = ApexColors.TextSecondary)
+            Text("Recorded rest ${formatReceiptDuration(totalRestSeconds)}", color = ApexColors.TextSecondary)
+            if (excludedWorkingSets > 0) Text("$excludedWorkingSets completed set(s) excluded from working totals; review workout details.",
+                style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
+            if (receipt.reservedOccurrenceId != null) {
+                val original = receipt.reservedOccurrenceId.split(':').getOrNull(1)
+                val date = original?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                val label = date?.let { com.apexfit.app.utils.DateTimeUtils.formatDateForDisplay(it) } ?: "original date"
+                Text(when (receipt.reservationCredited) {
+                    true -> if (receipt.isPartial) "Partial workout credited to $label." else "Scheduled workout credited to $label."
+                    false -> "Workout saved. No reservation credit for $label. Review the Training calendar."
+                    null -> "Workout saved. Reservation credit could not be confirmed. Review the Training calendar."
+                }, color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
+            }
             HorizontalDivider(color = ApexColors.BorderSubtle)
             if (showDetails) {
-                sessionSets.filter { it.completed }.groupBy { it.exerciseId }.values.forEach { sets ->
+                sessionSets.filter { it.completed }.groupBy { set ->
+                    set.occurrenceIndex?.let { "occurrence:$it" } ?: "catalog:${set.exerciseId}"
+                }.values.forEach { sets ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(sets.first().exerciseName, style = MaterialTheme.typography.titleMedium)
                         sets.forEach { set ->
-                            val load = numberFormat.format(set.weight.toDisplayWeight(units))
+                            val load = receiptLoadLabel(set, units, numberFormat)
                             val effort = if (set.rpe > 0) " · RPE ${set.rpe}" else ""
                             val warmup = if (set.isWarmup) " · Warm-up" else ""
                             val rest = " · Rest ${formatReceiptDuration(set.restTaken.toLong())}"
-                            Text("$load $units × ${set.reps}$effort$warmup$rest", color = ApexColors.TextSecondary)
+                            Text("$load × ${set.reps}$effort$warmup$rest", color = ApexColors.TextSecondary)
+                            ReceiptContinuations(set, units, numberFormat)
                         }
                     }
                 }
@@ -100,22 +118,32 @@ internal fun SessionCompleteSheet(
             } else {
                 AnimatedVisibility(visible = reveal, enter = fadeIn(tween(180))) {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        val recordHeading = if (receipt.records.size == 1) "1 PR today" else "${receipt.records.size} PRs today"
+                        val recordHeading = if (verifiedRecords.size == 1) "1 confirmed rep record" else "${verifiedRecords.size} confirmed rep records"
                         Text(recordHeading, style = MaterialTheme.typography.headlineMedium)
-                        receipt.records.forEach { record ->
+                        verifiedRecords.forEach { record ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Text(names[record.exerciseId]?.takeIf(String::isNotBlank) ?: "Exercise",
                                         style = MaterialTheme.typography.titleMedium)
-                                    Text("New best", color = ApexColors.TextSecondary)
+                                    val basis = runCatching { RecordedLoadBasis.valueOf(record.basis).label }.getOrDefault("Load convention unknown")
+                                    val format = runCatching { TrainingFormat.valueOf(record.trainingFormat).label }.getOrDefault("Format unknown")
+                                    Text("$basis · ${record.setup} · $format", color = ApexColors.TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (record.chronologyLimited) Text("Within-day order unknown",
+                                        color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                                 }
-                                Text(recordPerformanceValue(record, sessionSets, units, numberFormat),
+                                Text("${numberFormat.format(record.loadKg.toDisplayWeight(units))} $units × ${record.reps}",
                                     style = ApexTextStyles.dataMedium)
                             }
                             HorizontalDivider(color = ApexColors.BorderSubtle)
                         }
                     }
+                }
+                if (receipt.verifiedRepRecords == null) {
+                    Text("Record verification was unavailable for this saved workout.", color = ApexColors.TextSecondary)
+                } else if (verifiedRecords.isEmpty()) {
+                    Text("No confirmed rep records for this workout.", color = ApexColors.TextSecondary)
                 }
                 ExerciseReceiptSection(
                     summaries = exerciseSummaries,
@@ -200,8 +228,11 @@ private fun ReceiptSetLines(
     numberFormat: NumberFormat,
     prefix: String
 ) {
-    val firstWeight = sets.firstOrNull()?.weight ?: 0.0
-    val sameLoggedLoad = firstWeight > 0.0 && sets.all { kotlin.math.abs(it.weight - firstWeight) < 0.001 }
+    val firstWeight = sets.firstOrNull()?.let { com.apexfit.app.utils.AdvancedSets.parentKg(it.weight, it.weightUnit) } ?: 0.0
+    val sameLoggedLoad = firstWeight > 0.0 && sets.all {
+        it.advancedDetails == null && com.apexfit.app.utils.AdvancedSets.parentKg(it.weight, it.weightUnit)
+            ?.let { kg -> kotlin.math.abs(kg - firstWeight) < 0.001 } == true
+    }
     if (sameLoggedLoad) {
         val load = numberFormat.format(firstWeight.toDisplayWeight(units))
         Text(
@@ -211,31 +242,35 @@ private fun ReceiptSetLines(
     } else {
         sets.forEachIndexed { index, set ->
             val loadAndReps = if (set.weight > 0.0) {
-                "${numberFormat.format(set.weight.toDisplayWeight(units))} $units × ${set.reps} reps"
+                "${receiptLoadLabel(set, units, numberFormat)} × ${set.reps} reps"
             } else {
                 "${set.reps} reps · load not logged"
             }
             Text("$prefix ${index + 1} · $loadAndReps", color = ApexColors.TextSecondary)
+            ReceiptContinuations(set, units, numberFormat)
         }
     }
 }
 
-private fun recordPerformanceValue(
-    record: PersonalRecord,
-    sessionSets: List<UiExerciseSet>,
-    units: String,
-    numberFormat: NumberFormat
-): String {
-    val displayWeight = numberFormat.format(record.value.toDisplayWeight(units))
-    if (record.type != "max_weight") return "$displayWeight $units"
+private fun receiptLoadLabel(set: UiExerciseSet, units: String, format: NumberFormat): String {
+    val kg = com.apexfit.app.utils.AdvancedSets.parentKg(set.weight, set.weightUnit)
+    return if (kg == null) "Load unavailable" else "${format.format(kg.toDisplayWeight(units))} $units"
+}
 
-    val matchingReps = sessionSets.asSequence()
-        .filter { it.completed && !it.isWarmup && it.exerciseId == record.exerciseId }
-        .filter { kotlin.math.abs(it.weight - record.value) < 0.001 }
-        .firstOrNull()?.reps
-        ?: return "$displayWeight $units"
-
-    return "$displayWeight $units × $matchingReps"
+@Composable
+private fun ReceiptContinuations(set: UiExerciseSet, units: String, format: NumberFormat) {
+    if (set.advancedDetails == null) return
+    val details = com.apexfit.app.utils.AdvancedSets.details(set.weight, set.weightUnit, set.advancedDetails)
+    if (details == null) {
+        Text("Continuation details unavailable", color = ApexColors.TextSecondary)
+        return
+    }
+    Text("${details.kind.name.replace('_', ' ')} · initial outcome ${details.outcome.name.lowercase()}",
+        style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
+    details.continuations.forEachIndexed { index, segment ->
+        Text("Continuation ${index + 1} · ${format.format(segment.kg.toDisplayWeight(units))} $units × ${segment.reps} · ${segment.restSeconds}s preceding rest",
+            style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
+    }
 }
 
 @Composable

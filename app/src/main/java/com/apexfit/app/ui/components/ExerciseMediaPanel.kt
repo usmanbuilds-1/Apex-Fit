@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.apexfit.app.ui.theme.*
@@ -109,6 +110,7 @@ private fun YouTubeTechniqueVideo(
     channel: String?,
     onUnavailable: () -> Unit
 ) {
+    val uriHandler = LocalUriHandler.current
     var showPlayer by rememberSaveable(videoId) { mutableStateOf(false) }
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
 
@@ -147,6 +149,12 @@ private fun YouTubeTechniqueVideo(
         }
 
         if (!showPlayer) {
+            Text("Playing connects to YouTube, which may receive device and playback information.",
+                style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
+            Row {
+                TextButton(onClick = { uriHandler.openUri("https://policies.google.com/privacy") }) { Text("Google privacy") }
+                TextButton(onClick = { uriHandler.openUri("https://www.youtube.com/t/terms") }) { Text("YouTube terms") }
+            }
             OutlinedButton(
                 onClick = { showPlayer = true },
                 border = androidx.compose.foundation.BorderStroke(1.dp, ApexColors.BorderStrong),
@@ -210,7 +218,7 @@ private fun YouTubeTechniqueVideo(
                             ): Boolean {
                                 if (request?.isForMainFrame != true) return false
                                 val host = request.url.host?.lowercase().orEmpty()
-                                return !isAllowedYouTubeHost(host)
+                                return request.url.scheme != "https" || !isAllowedYouTubeHost(host)
                             }
                         }
                         loadUrl(

@@ -1,0 +1,26 @@
+name: Runtime dependency security
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+      - run: python3 -m unittest discover -s tools -p test_audit_runtime_dependencies.py
+      - run: chmod +x gradlew
+      - run: ./gradlew :app:inventoryRuntimeDependencies --no-daemon --no-configuration-cache
+      - run: python3 tools/audit_runtime_dependencies.py app/build/reports/security/runtime-dependencies.tsv app/build/reports/security/osv-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-dependency-audit
+          path: app/build/reports/security/

@@ -14,6 +14,8 @@ import com.apexfit.app.ui.models.UiComplianceResult
 import com.apexfit.app.ui.models.UiSessionReadiness
 import com.apexfit.app.ui.models.toUi
 import com.apexfit.app.utils.BodyWeightHistory
+import com.apexfit.app.utils.DatedInput
+import com.apexfit.app.utils.NutritionDateAlignment
 import com.apexfit.app.utils.AlgorithmEngine
 import com.apexfit.app.utils.WorkoutSchedule
 import com.apexfit.app.utils.ComplianceEngine
@@ -102,8 +104,9 @@ class FitnessRepositoryImpl @Inject constructor(
     }
 
     override val recent90DaySessionsFlow: StateFlow<List<TrainingSession>> by lazy {
-        dao.getRecentCompletedSessionsFlow(getWindowStartDate(90))
-            .flowOn(Dispatchers.IO)
+        todayDateFlow.flatMapLatest { date ->
+            dao.getRecentCompletedSessionsFlow(LocalDate.parse(date).minusDays(89).toString()).distinctUntilChanged()
+        }.flowOn(Dispatchers.IO)
             .stateIn(
                 scope = appScope,
                 started = SharingStarted.WhileSubscribed(5_000),
@@ -112,8 +115,9 @@ class FitnessRepositoryImpl @Inject constructor(
     }
 
     override val recent90DaySetsFlow: StateFlow<List<ExerciseSet>> by lazy {
-        dao.getRecentExerciseSetsFlow(getWindowStartDate(90))
-            .flowOn(Dispatchers.IO)
+        todayDateFlow.flatMapLatest { date ->
+            dao.getRecentExerciseSetsFlow(LocalDate.parse(date).minusDays(89).toString()).distinctUntilChanged()
+        }.flowOn(Dispatchers.IO)
             .stateIn(
                 scope = appScope,
                 started = SharingStarted.WhileSubscribed(5_000),
@@ -124,10 +128,12 @@ class FitnessRepositoryImpl @Inject constructor(
     override val richSessionsFlow: StateFlow<List<RichTrainingSession>> by lazy {
         combine(
             recent90DaySessionsFlow,
-            recent90DaySetsFlow
-        ) { sessions, sets ->
-            SessionMapper.buildRichSessions(sessions, sets)
+            recent90DaySetsFlow,
+            dao.getExerciseAttributionFlow()
+        ) { sessions, sets, exercises ->
+            SessionMapper.buildRichSessions(sessions, sets, exercises.associate { it.id to it.secondaryMuscles })
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = appScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -145,14 +151,32 @@ class FitnessRepositoryImpl @Inject constructor(
             )
     }
 
+    private val datedNutritionEntriesFlow: Flow<DatedInput<List<NutritionEntry>>> by lazy {
+        todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            dao.getNutritionEntriesSinceFlow(day.minusDays(89).toString())
+                .map { DatedInput(day, it) }
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
+    }
+
     override val nutritionEntriesFlow: StateFlow<List<NutritionEntry>> by lazy {
-        dao.getNutritionEntriesSinceFlow(getWindowStartDate(90))
-            .flowOn(Dispatchers.IO)
+        datedNutritionEntriesFlow.map { it.value }.distinctUntilChanged()
             .stateIn(
                 scope = appScope,
                 started = SharingStarted.WhileSubscribed(5000),
                 initialValue = emptyList()
             )
+    }
+
+    override val trainingExposureFlow: StateFlow<List<RichTrainingSession>> by lazy {
+        combine(todayDateFlow.flatMapLatest { date ->
+            dao.observeTrainingExposure(LocalDate.parse(date).minusDays(89).toString(), date)
+        }, dao.getExerciseAttributionFlow()) { facts, exercises ->
+            SessionMapper.buildRichSessions(facts.map { it.session }, facts.flatMap { it.sets },
+                exercises.associate { it.id to it.secondaryMuscles })
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+            .stateIn(appScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     }
 
     override val sessionReadinessFlow: StateFlow<UiSessionReadiness?> by lazy {
@@ -165,7 +189,7 @@ class FitnessRepositoryImpl @Inject constructor(
         }
 
         combine(
-            richSessionsFlow,
+            trainingExposureFlow,
             nutritionEntriesFlow,
             todayContextFlow,
             sharedTargetsFlow,
@@ -211,13 +235,27 @@ class FitnessRepositoryImpl @Inject constructor(
 
     // Keep legacy preference-based targets intact; only rotating plans use
     // their actual current-cycle training-day count.
-    private val currentCycleFrequency: Flow<Int> by lazy {
+    private fun frequencyOn(day: LocalDate): Flow<Int> =
         dao.getActivePlanFlow().flatMapLatest { plan ->
             if (plan == null || plan.cycleWeeks == 1) dataStore.weeklyWorkoutsFlow
-            else combine(dao.getSessionsForPlanFlow(plan.id), todayDateFlow) { sessions, date ->
-                WorkoutSchedule.trainingFrequency(plan, sessions, LocalDate.parse(date))
+            else dao.getSessionsForPlanFlow(plan.id).map { sessions ->
+                WorkoutSchedule.trainingFrequency(plan, sessions, day)
             }
+        }.distinctUntilChanged()
+
+    private val datedCycleFrequency: Flow<DatedInput<Int>> by lazy {
+        todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            frequencyOn(day).map { DatedInput(day, it) }
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
+            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
+    }
+
+    // Public reads must not replay a previous active plan's frequency after a
+    // committed plan switch. Keep the tagged shared stream private to targets.
+    private val currentCycleFrequency: Flow<Int> by lazy {
+        todayDateFlow.flatMapLatest { date -> frequencyOn(LocalDate.parse(date)) }
+            .distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
     override fun getTrainingFrequencyFlow(): Flow<Int> = currentCycleFrequency
@@ -228,21 +266,18 @@ class FitnessRepositoryImpl @Inject constructor(
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override val sharedTargetsFlow: Flow<NutritionTargets> by lazy {
-        val weightFlow = dao.getWeightEntriesSinceFlow(getWindowStartDate(90))
-            .flowOn(Dispatchers.IO)
-        val completedTodayFlow: Flow<Int> = todayDateFlow
-            .flatMapLatest { date -> dao.getCompletedSessionCountFlow(date) }
-            .distinctUntilChanged()
-
-        val activePlanFlow: Flow<WorkoutPlan?> = dao.getActivePlanFlow()
-
-        val activePlanSessionsFlow: Flow<List<PlanSession>> =
-            activePlanFlow.flatMapLatest { plan ->
-                if (plan != null) combine(dao.getSessionsForPlanFlow(plan.id), todayDateFlow) { sessions, date ->
-                    WorkoutSchedule.weekSessions(plan, sessions, LocalDate.parse(date))
-                } else flowOf(emptyList())
-            }
-
+        val weightFlow = todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            dao.getWeightEntriesSinceFlow(day.minusDays(89).toString()).map { DatedInput(day, it) }
+        }.distinctUntilChanged()
+        val completedTodayFlow = todayDateFlow.flatMapLatest { date ->
+            val day = LocalDate.parse(date)
+            dao.getCompletedSessionCountFlow(date).map { DatedInput(day, it) }
+        }.distinctUntilChanged()
+        val weekProjection = datedCycleFrequency.flatMapLatest { frequency ->
+            com.apexfit.app.utils.WeeklyNutritionSchedule.observe(dao, frequency.date, frequency.value)
+                .map { DatedInput(frequency.date, frequency.value to it) }
+        }.distinctUntilChanged()
         @Suppress("UNCHECKED_CAST")
         combine(
             dataStore.calorieTargetManualFlow,
@@ -250,27 +285,42 @@ class FitnessRepositoryImpl @Inject constructor(
             dataStore.goalFlow,
             weightFlow,
             completedTodayFlow,
-            activePlanSessionsFlow,
+            todayWorkoutChoiceFlow,
             bioProfileFlow,
-            nutritionEntriesFlow,
+            datedNutritionEntriesFlow,
             todayDateFlow,
-            getTrainingFrequencyFlow()
+            datedCycleFrequency,
+            dataStore.nutritionDayConfirmationsFlow,
+            weekProjection
         ) { values ->
             val isManual            = values[0] as Boolean
             val manualCals          = values[1] as Int
             val goal                = values[2] as String
             @Suppress("UNCHECKED_CAST")
-            val weights             = values[3] as List<WeightEntry>
-            val completedTodayCount = values[4] as Int
+            val datedWeights        = values[3] as DatedInput<List<WeightEntry>>
             @Suppress("UNCHECKED_CAST")
-            val planSessions        = values[5] as List<PlanSession>
+            val datedCompleted      = values[4] as DatedInput<Int>
+            val choice              = values[5] as? com.apexfit.app.utils.TodayWorkoutChoice ?: return@combine null
             val bio                 = values[6] as BioProfile
             @Suppress("UNCHECKED_CAST")
-            val nutrition           = values[7] as List<NutritionEntry>
+            val datedNutrition      = values[7] as DatedInput<List<NutritionEntry>>
             val todayDate           = values[8] as String
-            val currentWeekFrequency = values[9] as Int
+            val datedFrequency      = values[9] as DatedInput<Int>
+            @Suppress("UNCHECKED_CAST")
+            val confirmations = values[10] as Map<String, String>
+            @Suppress("UNCHECKED_CAST")
+            val datedProjection = values[11] as DatedInput<Pair<Int, com.apexfit.app.utils.WeeklyNutritionProjection?>>
+            val localDate = LocalDate.parse(todayDate)
+            if (!NutritionDateAlignment.aligned(localDate, choice, datedWeights, datedCompleted,
+                    datedNutrition, datedFrequency, datedProjection) ||
+                datedFrequency.value != datedProjection.value.first) return@combine null
+            val weights = datedWeights.value
+            val nutrition = datedNutrition.value
+            val currentWeekFrequency = datedFrequency.value
+            val completedTodayCount = datedCompleted.value
+            val projectedWeek = datedProjection.value.second
 
-            val latestWeight = BodyWeightHistory.latest(weights)?.weight
+            val latestWeight = BodyWeightHistory.latest(weights.filter { it.date <= todayDate })?.weight
                 ?: bio.currentWeightKg
             val calories: Int = if (isManual) {
                 manualCals
@@ -282,7 +332,9 @@ class FitnessRepositoryImpl @Inject constructor(
                     ageYears       = bio.ageYears,
                     biologicalSex  = bio.biologicalSex,
                     weeklyWorkouts = bio.weeklyWorkouts,
-                    fallbackWeightKg = latestWeight
+                    fallbackWeightKg = latestWeight,
+                    nutritionConfirmations = confirmations,
+                    asOf = localDate
                 )
                 TdeeEngine.suggestCaloricTarget(
                     tdee            = tdeeResult.tdee ?: com.apexfit.app.UserDefaults.CALORIES,
@@ -304,13 +356,18 @@ class FitnessRepositoryImpl @Inject constructor(
                 sex                    = bio.biologicalSex
             )
 
-            val todayDayString = java.time.LocalDate.parse(todayDate).format(DAY_OF_WEEK_FORMAT)
-            val todayPlanned = planSessions.firstOrNull { it.day.equals(todayDayString, ignoreCase = true) }
-            val isPlannedTraining = todayPlanned != null &&
-                !todayPlanned.label.contains("Rest", ignoreCase = true) &&
-                todayPlanned.focus != "Muscle Recovery & Rest"
-            val isTodayTraining = completedTodayCount > 0 || isPlannedTraining
+            val isTodayTraining = com.apexfit.app.utils.ScheduleConsumerPolicy.isTrainingDay(
+                LocalDate.parse(todayDate), choice, completedTodayCount)
 
+            val applicable = projectedWeek?.takeIf { it.monday == WorkoutSchedule.monday(localDate) }
+            if (applicable != null) {
+                // A fresher actual completion can establish training; do not discard verified
+                // partial association evidence just because its reservation has been consumed.
+                val adjusted = if (completedTodayCount > 0)
+                    applicable.copy(trainingDates = applicable.trainingDates + localDate) else applicable
+                return@combine MacroEngine.calcProjectedDayTargets(calories, adjusted, localDate,
+                    goal, latestWeight, bio.heightCm, bio.biologicalSex)
+            }
             val todayCalories = if (isTodayTraining) cycled.trainingDayCalories else cycled.restDayCalories
             val todayProtein  = if (isTodayTraining) cycled.trainingDayProtein else cycled.restDayProtein
             val todayCarbs    = if (isTodayTraining) cycled.trainingDayCarbs else cycled.restDayCarbs
@@ -325,18 +382,21 @@ class FitnessRepositoryImpl @Inject constructor(
             )
         }.combine(dataStore.hasBodyDetailsFlow) { targets, ready ->
             if (ready) targets else NutritionTargets(0, 0, 0, 0)
-        }.debounce(300L).flowOn(Dispatchers.IO).shareIn(appScope, SharingStarted.WhileSubscribed(5_000), 1)
+        }.debounce(300L).filterNotNull().distinctUntilChanged().flowOn(Dispatchers.IO)
+            .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, 0), 1)
+    }
+
+    override val todayWorkoutChoiceFlow: StateFlow<com.apexfit.app.utils.TodayWorkoutChoice?> by lazy {
+        todayDateFlow.flatMapLatest { date ->
+            com.apexfit.app.utils.TodayWorkoutResolver.observe(dao, LocalDate.parse(date))
+                .map<com.apexfit.app.utils.TodayWorkoutChoice, com.apexfit.app.utils.TodayWorkoutChoice?> { it }
+                .onStart { emit(null) }
+        }.flowOn(Dispatchers.IO).stateIn(appScope, SharingStarted.WhileSubscribed(5_000), null)
     }
 
     override val todayExercisesFlow: StateFlow<List<PlanExercise>> by lazy {
-        getActivePlan().flatMapLatest { plan ->
-            val sessions = if (plan != null) dao.getSessionsForPlanFlow(plan.id) else flowOf(emptyList())
-            sessions.flatMapLatest { sessionList ->
-                todayDateFlow.flatMapLatest { todayDate ->
-                    val todaySession = plan?.let { WorkoutSchedule.sessionForDate(it, sessionList, LocalDate.parse(todayDate)) }
-                    if (todaySession != null) dao.getExercisesForSessionFlow(todaySession.id) else flowOf(emptyList())
-                }
-            }
+        todayWorkoutChoiceFlow.flatMapLatest { choice ->
+            choice?.session?.let { dao.getExercisesForSessionFlow(it.id) } ?: flowOf(emptyList())
         }
         .flowOn(Dispatchers.IO)
         .catch { e ->
@@ -351,24 +411,14 @@ class FitnessRepositoryImpl @Inject constructor(
     }
 
     override val complianceScoresFlow: StateFlow<UiComplianceResult> by lazy {
-        val mappedNutritionFlow = nutritionEntriesFlow.map { list ->
-            list.map {
-                com.apexfit.app.utils.NutritionEntry(
-                    date = it.date,
-                    calories = it.calories,
-                    protein = it.protein.roundToInt(),
-                    carbs = it.carbs.roundToInt(),
-                    fat = it.fat.roundToInt()
-                )
-            }
-        }
         combine(
-            mappedNutritionFlow,
+            nutritionEntriesFlow,
             richSessionsFlow,
-            sharedTargetsFlow
-        ) { nutrition, sessions, targets ->
-            val res = ComplianceEngine.calcComplianceScores(nutrition, sessions, targets)
-            res.toUi()
+            sharedTargetsFlow,
+            dataStore.nutritionDayConfirmationsFlow,
+            todayDateFlow
+        ) { nutrition, sessions, targets, confirmations, date ->
+            ComplianceEngine.calcComplianceScores(nutrition, sessions, targets, nutritionConfirmations = confirmations, today = LocalDate.parse(date)).toUi()
         }
         .debounce(300L)
         .flowOn(Dispatchers.Default)
@@ -384,23 +434,14 @@ class FitnessRepositoryImpl @Inject constructor(
     }
 
     override val streakResultFlow: StateFlow<StreakResult> by lazy {
-        val mappedNutritionFlow = nutritionEntriesFlow.map { list ->
-            list.map {
-                com.apexfit.app.utils.NutritionEntry(
-                    date = it.date,
-                    calories = it.calories,
-                    protein = it.protein.roundToInt(),
-                    carbs = it.carbs.roundToInt(),
-                    fat = it.fat.roundToInt()
-                )
-            }
-        }
         combine(
-            mappedNutritionFlow,
+            nutritionEntriesFlow,
             richSessionsFlow,
-            sharedTargetsFlow
-        ) { nutrition, sessions, targets ->
-            ComplianceEngine.calcStreaks(nutrition, sessions, targets)
+            sharedTargetsFlow,
+            dataStore.nutritionDayConfirmationsFlow,
+            todayDateFlow
+        ) { nutrition, sessions, targets, confirmations, date ->
+            ComplianceEngine.calcStreaks(nutrition, sessions, targets, nutritionConfirmations = confirmations, today = LocalDate.parse(date))
         }
         .debounce(300L)
         .flowOn(Dispatchers.Default)
@@ -454,6 +495,9 @@ class FitnessRepositoryImpl @Inject constructor(
 
     override suspend fun updateWorkoutPlan(plan: WorkoutPlan, sessions: List<PlanSession>, exercises: List<PlanExercise>) = db.withTransaction {
         require(WorkoutSchedule.validationError(plan, sessions) == null) { WorkoutSchedule.validationError(plan, sessions).orEmpty() }
+        require(com.apexfit.app.utils.PermanentWorkoutGroups.validationError(exercises) == null) {
+            com.apexfit.app.utils.PermanentWorkoutGroups.validationError(exercises).orEmpty()
+        }
         if (plan.isActive) {
             dao.deactivateAllPlans()
         }
@@ -524,6 +568,7 @@ class FitnessRepositoryImpl @Inject constructor(
 
         // Step 5: insert remapped exercises
         dao.insertPlanExercises(remappedExercises)
+        com.apexfit.app.utils.ScheduleLedger.capture(db)
     }
 
     override fun getWeightHistory(): Flow<List<WeightEntry>> {
@@ -630,11 +675,13 @@ class FitnessRepositoryImpl @Inject constructor(
         return dataStore.goalFlow
     }
 
-    override fun getCurrentWeightFlow(): Flow<Double> {
-        return combine(dao.observeAllWeightEntries(), dataStore.weightBaselineFlow) { entries, fallback ->
-            BodyWeightHistory.latest(entries)?.weight ?: fallback ?: com.apexfit.app.UserDefaults.WEIGHT_KG
-        }.distinctUntilChanged().flowOn(Dispatchers.IO)
-    }
+    // Fresh subscribers (including first() after a mutation) must read Room, not a replay cache.
+    override fun getCurrentWeightFlow(): Flow<Double> =
+        combine(dao.observeAllWeightEntries().distinctUntilChanged(), dataStore.weightBaselineFlow,
+            com.apexfit.app.utils.DateTimeUtils.todayDateFlow()) { entries, fallback, today ->
+            BodyWeightHistory.latest(entries.filter { it.date <= today })?.weight
+                ?: fallback ?: com.apexfit.app.UserDefaults.WEIGHT_KG
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     override suspend fun scanAndSaveWeeklyPatterns() {
         val cutoffDate = getWindowStartDate(90)

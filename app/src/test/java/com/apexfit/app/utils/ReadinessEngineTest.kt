@@ -161,7 +161,7 @@ class ReadinessEngineTest {
         )
         assertNotEquals("Building Baseline", res.label)
         assertTrue(res.overallPercent in 0..100)
-        assertEquals("full", res.dataConfidence)
+        assertEquals("limited - some muscles lack history", res.dataConfidence)
     }
 
     @Test
@@ -194,6 +194,65 @@ class ReadinessEngineTest {
             acuteLoad = 0.0,
             chronicLoad = 0.0
         )
-        assertEquals(89, res.overallPercent)
+        assertNull(res.finalScore)
+        assertEquals("Building Baseline", res.label)
+    }
+    @Test
+    fun nutritionLoggingDoesNotDetermineTrainingLoadIndex() {
+        fun result(nutrition: Int?) = ReadinessFinal.calculate(
+            totalCompletedSessions = 5,
+            todaysMuscleGroups = listOf("chest"),
+            muscleFatigueHistory = mapOf("chest" to listOf(MuscleFatigueSnapshot("chest", 1.0, 100.0))),
+            muscleSessionHistory = mapOf("chest" to listOf(100.0, 120.0, 110.0)),
+            systemicHistory = listOf(SystemicFatigueCalculator.SystemicSnapshot(1.0, 200.0)),
+            systemicCapacity = 1500.0,
+            nutritionScore = nutrition,
+            acuteLoad = 0.0, chronicLoad = 0.0
+        )
+        assertEquals(result(null).finalScore, result(0).finalScore)
+        assertEquals(result(null).finalScore, result(100).finalScore)
+        assertNotNull(result(null).finalScore)
+    }
+
+    @Test
+    fun unknownScheduledMuscleDoesNotCreateOptimisticScore() {
+        val result = ReadinessFinal.calculate(
+            totalCompletedSessions = 5,
+            todaysMuscleGroups = listOf("chest", "back"),
+            muscleFatigueHistory = mapOf("chest" to listOf(MuscleFatigueSnapshot("chest", 1.0, 100.0))),
+            muscleSessionHistory = mapOf("chest" to listOf(100.0, 120.0, 110.0)),
+            systemicHistory = listOf(SystemicFatigueCalculator.SystemicSnapshot(1.0, 200.0)),
+            systemicCapacity = 1500.0,
+            nutritionScore = null, acuteLoad = 0.0, chronicLoad = 0.0
+        )
+        assertNull(result.finalScore)
+    }
+
+    @Test
+    fun invalidRecoveryConstantUsesDefault() {
+        assertEquals(MuscleRecoveryData.tauFor("Chest"), MuscleRecoveryData.tauFor("Chest", 0.0), 0.0)
+        assertEquals(MuscleRecoveryData.tauFor("Chest"), MuscleRecoveryData.tauFor("Chest", Double.NaN), 0.0)
+    }
+
+
+    @Test fun extendedWorkDoesNotProduceUnsupportedRecoveryEstimate() {
+        val initial = com.apexfit.app.data.ExerciseSet(weight = 20.0, reps = 10, rpe = 8, completed = true)
+        val details = AdvancedSetDetails(AdvancedSetKind.REST_PAUSE, SetOutcome.UNKNOWN,
+            listOf(SetContinuation(20.0, 3, 20, SetOutcome.UNKNOWN)))
+        val extended = initial.copy(advancedDetails = AdvancedSets.encode(20.0, details))
+        val sessions = (0..3).map { day ->
+            com.apexfit.app.data.RichTrainingSession(date = getDateDaysAgo(day),
+                sessionType = "Upper", completed = true,
+                exercises = listOf(com.apexfit.app.data.ExerciseLog("curl", "Curl", "Biceps", listOf(initial))))
+        }
+        fun score(set: com.apexfit.app.data.ExerciseSet) = ReadinessFinal.buildReadinessInputs(
+            sessions = sessions + com.apexfit.app.data.RichTrainingSession(date = getCurrentDate(),
+                sessionType = "Partial", completed = false, savedPartial = true,
+                exercises = listOf(com.apexfit.app.data.ExerciseLog("curl", "Curl", "Biceps", listOf(set)))),
+            nutritionLog = emptyList(), bodyWeightKg = 70.0, calorieTarget = 2000)
+        assertNotNull(score(initial).finalScore)
+        assertNull(score(extended).finalScore)
+        assertEquals("limited - advanced workload not modelled", score(extended).dataConfidence)
+        assertNull(score(extended.copy(advancedDetails = "invalid")).finalScore)
     }
 }

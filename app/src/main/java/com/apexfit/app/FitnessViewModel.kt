@@ -1,10 +1,13 @@
 @file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 package com.apexfit.app
 
+import com.apexfit.app.utils.LocalDataGate
+import com.apexfit.app.utils.LocalResetCoordinator
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.SavedStateHandle
+import androidx.room.withTransaction
 import com.apexfit.app.data.*
 import com.apexfit.app.domain.repository.FitnessRepository
 import com.apexfit.app.ui.models.*
@@ -21,7 +24,8 @@ class FitnessViewModel @Inject constructor(
     application: Application,
     private val repository: FitnessRepository,
     private val dataStore: DataStoreManager,
-    private val dao: FitnessDao
+    private val dao: FitnessDao,
+    private val sessionManager: WorkoutSessionManager
 ) : AndroidViewModel(application) {
 
     data class SettingsSnapshot(
@@ -95,9 +99,10 @@ class FitnessViewModel @Inject constructor(
         if (_onboardingSaving.value) return
         _onboardingSaving.value = true
         _onboardingError.value = null
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
             try {
-                dataStore.saveTrainingSetup(profile)
+                LocalDataGate.mutate(generation) { dataStore.saveTrainingSetup(profile) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -114,15 +119,16 @@ class FitnessViewModel @Inject constructor(
         _onboardingError.value = profile.validationError()
         if (_onboardingError.value != null) return
         _onboardingSaving.value = true
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                LocalDataGate.mutate(generation) { withContext(Dispatchers.IO) {
                     if (dao.getAllExercises().isEmpty()) {
                         com.apexfit.app.utils.SeedService.seed(getApplication())
                     }
                     com.apexfit.app.utils.StarterPlanBuilder.createIfNeeded(db, profile)
                     dataStore.saveOnboardingProfile(profile)
-                }
+                } }
                 onSuccess()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -135,8 +141,17 @@ class FitnessViewModel @Inject constructor(
         }
     }
 
-    fun updateWeeklyWorkouts(n: Int) {
+    private fun launchProfileMutation(block: suspend () -> Unit) {
+        val generation = LocalResetCoordinator.currentGeneration()
         viewModelScope.launch {
+            try { LocalDataGate.mutate(generation, block) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("FitnessViewModel", "Profile update rejected") }
+        }
+    }
+
+    fun updateWeeklyWorkouts(n: Int) {
+        launchProfileMutation {
             dataStore.saveWeeklyWorkouts(n)
         }
     }
@@ -146,7 +161,7 @@ class FitnessViewModel @Inject constructor(
         val validAge       = age.coerceIn(AppConstants.MIN_AGE, AppConstants.MAX_AGE)
         val validGoal      = if (userGoal in listOf("Gain Muscle", "Lose Fat", "Maintain", "Recomposition")) userGoal else "Maintain"
         val validName      = name.trim().take(AppConstants.MAX_NAME_LENGTH).ifEmpty { "Athlete" }
-        viewModelScope.launch {
+        launchProfileMutation {
             dataStore.saveUsername(validName)
             dataStore.saveGoal(validGoal)
             dataStore.saveUnits(targetUnit)
@@ -156,19 +171,19 @@ class FitnessViewModel @Inject constructor(
     }
 
     fun setManualCalorieTarget(manual: Boolean, calories: Int) {
-        viewModelScope.launch {
+        launchProfileMutation {
             dataStore.saveCalorieTargets(manual, calories)
         }
     }
 
     fun setPreferredUnits(targetUnits: String) {
-        viewModelScope.launch {
+        launchProfileMutation {
             dataStore.saveUnits(targetUnits)
         }
     }
 
     fun setGoalWeight(value: Double, preferredUnit: String = "kg") {
-        viewModelScope.launch {
+        launchProfileMutation {
             val valueKg = if (preferredUnit.lowercase() in listOf("lb", "lbs")) value / AppConstants.KG_TO_LBS else value
             dataStore.saveGoalWeight(valueKg)
         }
@@ -176,7 +191,7 @@ class FitnessViewModel @Inject constructor(
 
     fun setProfileWeights(current: Double, goal: Double, preferredUnit: String) {
         val divisor = if (preferredUnit.lowercase() in listOf("lb", "lbs")) AppConstants.KG_TO_LBS else 1.0
-        viewModelScope.launch { dataStore.saveGoalWeight(goal / divisor) }
+        launchProfileMutation { dataStore.saveGoalWeight(goal / divisor) }
     }
 
     suspend fun saveSettings(
@@ -184,12 +199,13 @@ class FitnessViewModel @Inject constructor(
         age: Int, sex: String, currentWeight: Double, goalWeight: Double,
         manualCalories: Boolean, calories: Int
     ) {
+        val generation = LocalResetCoordinator.currentGeneration()
         val divisor = if (units.lowercase() in listOf("lb", "lbs")) AppConstants.KG_TO_LBS else 1.0
-        dataStore.saveSettingsProfile(
+        LocalDataGate.mutate(generation) { dataStore.saveSettingsProfile(
             name.trim().take(AppConstants.MAX_NAME_LENGTH), goal, units, equipment,
             height, age, sex, currentWeight / divisor, goalWeight / divisor,
             manualCalories, if (manualCalories) calories else 0
-        )
+        ) }
     }
 
     // Database wipes CTA
@@ -200,22 +216,18 @@ class FitnessViewModel @Inject constructor(
     val resetError = _resetError.asStateFlow()
 
     fun resetAllData() {
+        if (!_isResetting.compareAndSet(false, true)) return
+        _resetError.value = null
         viewModelScope.launch {
-            _isResetting.value = true
-            _resetError.value = null
-            com.apexfit.app.utils.WorkoutForegroundService.stop(getApplication())
-            com.apexfit.app.utils.RestTimerAlarmReceiver.cancelAlarm(getApplication())
             try {
-                withContext(Dispatchers.IO) {
-                    db.clearAllTables()
-                    dataStore.clearAllData()
-                    com.apexfit.app.utils.SeedService.seed(getApplication())
-                    seedDefaultWorkoutPlan()
-                    dataStore.setExercisesSeeded(true)
+                com.apexfit.app.utils.LocalDataGate.exclusive {
+                    com.apexfit.app.utils.LocalResetCoordinator.resetLocked(getApplication<Application>(), sessionManager)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("FitnessViewModel", "resetAllData seeding failed", e)
-                _resetError.value = "Reset failed: ${e.message}. Please try again."
+                android.util.Log.e("FitnessViewModel", "Local data reset did not complete")
+                _resetError.value = "Reset did not complete. Some data may already have been deleted. Please retry."
                 // Do NOT call setExercisesSeeded(true) — allows re-seeding on next launch
             } finally {
                 _isResetting.value = false
@@ -223,7 +235,7 @@ class FitnessViewModel @Inject constructor(
         }
     }
 
-    private suspend fun seedDefaultWorkoutPlan() {
+    private suspend fun seedDefaultWorkoutPlan() = db.withTransaction {
         val plan = WorkoutPlan(
             id = 0,
             name = "Scientific Hypertrophy Split",
@@ -278,6 +290,7 @@ class FitnessViewModel @Inject constructor(
         }
 
         dao.insertPlanExercises(resolvedExercises)
+        com.apexfit.app.utils.ScheduleLedger.capture(db)
     }
 
     private fun getTodayDateString(): String {

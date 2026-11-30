@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
@@ -125,14 +127,195 @@ class TrainViewModelTest {
         manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Upper"),
             listOf(first, second), 70.0, 175.0, "kg")
         var restCalls = 0
-        viewModel.completeSetWithRpe("bench", "Bench", "Chest", 0, 10.0, 10, 1, 9) { restCalls++ }
+        viewModel.completeSetWithRpe("bench", "Bench", "Chest", 0, 10.0, 10, 1, 9) { restCalls++ }?.join()
         assertEquals(9, manager.activeSession.value!!.exercises[0].sets[0].rpe)
         assertEquals(1, viewModel.currentExerciseIdx.value)
         assertEquals(1, restCalls)
-        viewModel.completeSetWithRpe("row", "Row", "Back", 0, 10.0, 10, 1, 8) { restCalls++ }
+        val active = manager.activeSession.value!!
+        assertTrue(manager.closeRestCheckpoint(active.sessionId, active.restCheckpoint!!, 60))
+        viewModel.completeSetWithRpe("row", "Row", "Back", 0, 10.0, 10, 1, 8) { restCalls++ }?.join()
         assertEquals("Final set should not start another timer", 1, restCalls)
-        manager.discardAndExit()
+        assertTrue(manager.activeSession.value!!.exercises[1].sets[0].completed)
+        assertNull(manager.activeSession.value!!.restCheckpoint)
+        assertTrue(manager.discardDraftDurably(manager.activeSession.value!!.sessionId))
         viewModel.viewModelScope.coroutineContext[Job]?.cancelChildren()
+    }
+
+    @Test
+    fun concurrentSetCompletionAndFinalSaveRemainIdempotentAcrossManagerRestoration() = runTest(testDispatcher) {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val dao = testDb!!.fitnessDao()
+        // This integration test writes actual sets and PRs; their catalog foreign keys must exist.
+        dao.insertExercise(Exercise(id = "bench", name = "Bench", category = "Barbell",
+            primaryMuscle = "Chest", equipmentRequired = "Barbell"))
+        dao.insertExercise(Exercise(id = "row", name = "Row", category = "Barbell",
+            primaryMuscle = "Back", equipmentRequired = "Barbell"))
+        val store = DataStoreManager.getInstance(application)
+        val repository = com.apexfit.app.data.repository.FitnessRepositoryImpl(testDb!!, dao, store)
+        val manager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        val first = PlanExercise(planSessionId = 1, exerciseId = "bench", name = "Bench", muscleGroup = "Chest",
+            sets = 1, repsMin = 8, repsMax = 12, weight = 10.0, restSeconds = 120, notes = "")
+        val second = first.copy(id = 2, exerciseId = "row", name = "Row", muscleGroup = "Back")
+        manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Upper"),
+            listOf(first, second), 70.0, 175.0, "kg")
+        val id = requireNotNull(manager.activeSession.value).sessionId
+        val observation = com.apexfit.app.utils.SetObservation(10.0, 10, 2,
+            com.apexfit.app.utils.RecordedLoadBasis.TOTAL, "Rack A")
+        val completion = listOf(
+            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true, observation = observation) },
+            async { manager.updateSetDurably(id, "bench", 0, 10.0, 10, 8, 0, true, 2, true, observation = observation) }
+        ).awaitAll()
+        assertEquals(1, completion.count { it })
+        val saved = requireNotNull(manager.activeSession.value)
+        val rest = requireNotNull(saved.restCheckpoint)
+        assertEquals(1, saved.cursorIndex)
+        assertEquals(1, saved.exercises.flatMap { it.sets }.count { it.completed })
+        assertFalse(manager.updateSetDurably("stale-session", "row", 0, 10.0, 10, 8, 0, true, 2, true))
+
+        // Recreate the manager over the same persisted draft; do not re-start a workout.
+        testScope?.cancel()
+        testScope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.SupervisorJob())
+        val restoredManager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        restoredManager.awaitRestoration()
+        val restored = requireNotNull(restoredManager.activeSession.value)
+        assertEquals(id, restored.sessionId)
+        assertEquals(saved.cursorIndex, restored.cursorIndex)
+        assertEquals(rest, restored.restCheckpoint)
+        assertEquals(saved.exercises[0].sets[0], restored.exercises[0].sets[0])
+        assertTrue(restoredManager.closeRestCheckpoint(id, rest, 60))
+        assertFalse(restoredManager.closeRestCheckpoint(id, rest, 61))
+        assertEquals(60, restoredManager.activeSession.value!!.exercises[0].sets[0].restTakenSeconds)
+        assertTrue(restoredManager.updateSetDurably(id, "row", 0, 10.0, 10, 8, 0, true, 2, true))
+        assertNull(restoredManager.activeSession.value!!.restCheckpoint)
+
+        val receipts = listOf(
+            async { restoredManager.commitToDatabase(4, expectedSessionId = id) },
+            async { restoredManager.commitToDatabase(4, expectedSessionId = id) }
+        ).awaitAll()
+        assertEquals(listOf(id, id), receipts.map { it.sessionId })
+        assertEquals(listOf(2, 2), receipts.map { it.setsCompleted })
+        assertEquals(1, dao.getTrainingSessionsStartedAt(saved.startTime).size)
+        assertEquals(2, dao.getSetsForSession(id).size)
+        assertNull(restoredManager.activeSession.value)
+        val verified = requireNotNull(receipts.first().verifiedRepRecords)
+        assertEquals(1, verified.size)
+        assertEquals("bench", verified.single().exerciseId)
+        assertEquals(10, verified.single().reps)
+        assertEquals(10_000L, verified.single().loadGrams)
+        assertTrue(dao.getPRsForExercise("bench").isEmpty())
+        assertTrue(dao.getPRsForExercise("row").isEmpty())
+        assertEquals(verified, receipts.last().verifiedRepRecords)
+        // Recovery must read the original source-linked snapshot, not the legacy PR cache.
+        testScope?.cancel()
+        testScope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.SupervisorJob())
+        val recoveryManager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        recoveryManager.awaitRestoration()
+        assertEquals(verified, recoveryManager.recoveredReceipt.value?.verifiedRepRecords)
+        assertNull(recoveryManager.activeSession.value)
+        recoveryManager.dismissReceipt(id)
+    }
+
+    @Test
+    fun liveBoutSurvivesRestorationAndFinalizesExactlyOnce() = runTest(testDispatcher) {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val dao = testDb!!.fitnessDao()
+        val store = DataStoreManager.getInstance(application)
+        val repository = com.apexfit.app.data.repository.FitnessRepositoryImpl(testDb!!, dao, store)
+        val manager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        val exercise = PlanExercise(planSessionId = 1, exerciseId = "bench", name = "Bench",
+            muscleGroup = "Chest", sets = 2, repsMin = 8, repsMax = 12, weight = 20.0, restSeconds = 120, notes = "")
+        manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Upper"),
+            listOf(exercise), 70.0, 175.0, "kg")
+        val id = requireNotNull(manager.activeSession.value).sessionId
+        val initial = com.apexfit.app.utils.LiveAdvancedBout(20.0, 8,
+            com.apexfit.app.utils.AdvancedSetKind.DROP, com.apexfit.app.utils.SetOutcome.UNKNOWN)
+        assertTrue(manager.beginLiveBoutDurably(id, "bench", 0, initial))
+        val original = requireNotNull(manager.activeSession.value!!.liveBout)
+        val segment = com.apexfit.app.utils.SetContinuation(15.0, 6, 0, com.apexfit.app.utils.SetOutcome.UNKNOWN)
+        assertTrue(manager.appendLiveBoutDurably(id, original, segment))
+        val draft = requireNotNull(manager.activeSession.value!!.liveBout)
+        assertFalse(manager.appendLiveBoutDurably(id, original, segment))
+        assertFalse(manager.advanceCursorDurably(id, 0, true))
+        assertFalse(manager.updateSetDurably(id, "bench", 0, 20.0, 8, 8, 0, true, advanceAfterCompletion = true))
+        assertTrue(runCatching { manager.commitToDatabase(4, expectedSessionId = id) }.isFailure)
+        assertFalse(manager.activeSession.value!!.exercises[0].sets[0].completed)
+        testScope?.cancel()
+        testScope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.SupervisorJob())
+        val restored = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        restored.awaitRestoration()
+        assertEquals(draft, restored.activeSession.value!!.liveBout)
+        assertNull(restored.activeSession.value!!.restCheckpoint)
+        val attempts = listOf(async { restored.finishLiveBoutDurably(id, draft) },
+            async { restored.finishLiveBoutDurably(id, draft) }).awaitAll()
+        assertEquals(1, attempts.count { it })
+        val completed = requireNotNull(restored.activeSession.value)
+        assertNull(completed.liveBout)
+        assertNotNull(completed.restCheckpoint)
+        val parent = completed.exercises[0].sets[0]
+        assertTrue(parent.completed)
+        assertEquals(8, parent.reps)
+        assertEquals(listOf(segment), com.apexfit.app.utils.AdvancedSets.decode(20.0, parent.advancedDetails)?.continuations)
+        assertFalse(completed.exercises[0].sets[1].completed)
+    }
+
+    @Test
+    fun advancedCorrectionPreservesRestAndCursorAndRejectsStaleEditor() = runTest(testDispatcher) {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val dao = testDb!!.fitnessDao()
+        val store = DataStoreManager.getInstance(application)
+        val repository = com.apexfit.app.data.repository.FitnessRepositoryImpl(testDb!!, dao, store)
+        val manager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        val exercise = PlanExercise(planSessionId = 1, exerciseId = "bench", name = "Bench",
+            muscleGroup = "Chest", sets = 2, repsMin = 8, repsMax = 12,
+            weight = 20.0, restSeconds = 120, notes = "")
+        manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Upper"),
+            listOf(exercise), 70.0, 175.0, "kg")
+        val id = requireNotNull(manager.activeSession.value).sessionId
+        val initial = com.apexfit.app.utils.AdvancedSetDetails(
+            com.apexfit.app.utils.AdvancedSetKind.DROP, com.apexfit.app.utils.SetOutcome.FAILURE,
+            listOf(com.apexfit.app.utils.SetContinuation(15.0, 6, 0, com.apexfit.app.utils.SetOutcome.FAILURE)))
+        assertTrue(manager.updateSetDurably(id, "bench", 0, 20.0, 8, 0, 0, true,
+            advanceAfterCompletion = true, advanced = initial))
+        val before = requireNotNull(manager.activeSession.value)
+        val original = before.exercises[0].sets[0]
+        val raw = requireNotNull(original.advancedDetails)
+        val rest = requireNotNull(before.restCheckpoint)
+        val changed = initial.copy(continuations = listOf(initial.continuations.single().copy(reps = 7)))
+        assertFalse(manager.correctAdvancedBoutDurably(id, "bench", 0, 20.0, 8, raw, 10.0, 9, changed))
+        assertEquals(before, manager.activeSession.value)
+        val vm = WorkoutExecutionViewModel(application, repository, store, dao, manager)
+        var acknowledged = false
+        requireNotNull(vm.correctAdvancedBout(id, "bench", 0, original, 22.0, 9, changed) { acknowledged = true }).join()
+        assertTrue(acknowledged)
+        assertNull(vm.setSaveError.value)
+        val after = requireNotNull(manager.activeSession.value)
+        val corrected = after.exercises[0].sets[0]
+        assertEquals(before.cursorIndex, after.cursorIndex)
+        assertEquals(rest, after.restCheckpoint)
+        assertEquals(original.completedAt, corrected.completedAt)
+        assertEquals(22.0, corrected.weight, 0.0)
+        assertEquals(9, corrected.reps)
+        assertEquals(changed, com.apexfit.app.utils.AdvancedSets.decode(22.0, corrected.advancedDetails))
+        var staleAcknowledged = false
+        requireNotNull(vm.correctAdvancedBout(id, "bench", 0, original, 25.0, 10, changed) { staleAcknowledged = true }).join()
+        assertFalse(staleAcknowledged)
+        assertNotNull(vm.setSaveError.value)
+        assertFalse(vm.isSavingSet.value)
+        assertEquals(corrected, manager.activeSession.value!!.exercises[0].sets[0])
+        vm.viewModelScope.coroutineContext[Job]?.cancelChildren()
+        assertFalse(manager.correctAdvancedBoutDurably("stale", "bench", 0, 22.0, 9,
+            requireNotNull(corrected.advancedDetails), 25.0, 10, changed))
+        testScope?.cancel()
+        testScope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.SupervisorJob())
+        val restoredManager = WorkoutSessionManager(repository, store, testScope!!, dao, application)
+        restoredManager.awaitRestoration()
+        val restored = requireNotNull(restoredManager.activeSession.value)
+        assertEquals(corrected, restored.exercises[0].sets[0])
+        assertEquals(rest, restored.restCheckpoint)
+        assertTrue(restoredManager.closeRestCheckpoint(id, rest, 60))
+        val closed = requireNotNull(restoredManager.activeSession.value).exercises[0].sets[0]
+        assertEquals(60, closed.restTakenSeconds)
+        assertEquals(corrected.advancedDetails, closed.advancedDetails)
     }
 
     @Test
@@ -165,7 +348,7 @@ class TrainViewModelTest {
         var callback: List<Any>? = null
         viewModel.confirmRirAndNextSet { rpe, name, muscle, weight, reps, setIndex, totalSets ->
             callback = listOf(rpe, name, muscle, weight, reps, setIndex, totalSets)
-        }
+        }?.join()
 
         val loggedSet = manager.activeSession.value!!.exercises.single().sets.first()
         assertTrue("RIR confirmation should complete the set", loggedSet.completed)
@@ -174,12 +357,12 @@ class TrainViewModelTest {
         assertEquals(listOf(7, "Bench Press", "Chest", 60.0, 10, 0, 2), callback)
         assertTrue("The combined RIR/rest screen stays visible while resting", viewModel.rirOverlayState.value.isVisible)
         assertTrue(viewModel.rirOverlayState.value.hasLoggedSet)
-        viewModel.selectRirOption(1)
+        viewModel.selectRirOption(1)?.join()
         val adjustedSet = manager.activeSession.value!!.exercises.single().sets.first()
         assertEquals(1, adjustedSet.repsInReserve)
         assertEquals(9, adjustedSet.rpe)
         viewModel.closeRirSelector()
-        manager.discardAndExit()
+        assertTrue(manager.discardDraftDurably(manager.activeSession.value!!.sessionId))
         viewModel.viewModelScope.coroutineContext[Job]?.cancelChildren()
     }
 
