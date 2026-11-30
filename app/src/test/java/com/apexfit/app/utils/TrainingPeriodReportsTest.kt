@@ -3,6 +3,7 @@ package com.apexfit.app.utils
 import com.apexfit.app.data.AnalyticsWorkingSet
 import com.apexfit.app.data.ExerciseSet
 import com.apexfit.app.data.TrainingSession
+import com.apexfit.app.ui.models.toUi
 import java.time.LocalDate
 import org.junit.Assert.*
 import org.junit.Test
@@ -70,5 +71,49 @@ class TrainingPeriodReportsTest {
         assertEquals(0, prior.loggedWorkouts)
         assertEquals(0, prior.workingBouts)
         assertNull(prior.durationMinutes)
+    }
+
+    @Test fun savedPartialAndCompleteWorkoutsReconcileAcrossReceiptHistoryAndPeriod() {
+        val today = LocalDate.parse("2026-12-04")
+        val day = today.minusDays(1)
+        val ranges = TrainingPeriodReports.ranges(TrainingReportPeriod.WEEK, today, today)
+        val complete = TrainingSession("complete", day.toString(), "Upper", true, 30, 3)
+        val partial = TrainingSession("partial", day.toString(), "Upper", false, 15, 3, status = "partial")
+        val details = AdvancedSetDetails(AdvancedSetKind.REST_PAUSE, SetOutcome.UNKNOWN,
+            listOf(SetContinuation(20.0, 3, 20, SetOutcome.NOT_FAILURE)))
+        val imperial = ExerciseSet(id = 1L, sessionId = complete.id, exerciseId = "curl",
+            exerciseName = "Curl", muscleGroup = "Biceps", weight = 20.0 * AppConstants.KG_TO_LBS,
+            weightUnit = "lbs", reps = 10, rpe = 8, completed = true,
+            advancedDetails = AdvancedSets.encode(20.0, details))
+        val working = imperial.copy(id = 2, sessionId = partial.id, weight = 15.0, weightUnit = "kg",
+            reps = 8, advancedDetails = null)
+        val corrupt = imperial.copy(id = 3, sessionId = partial.id, advancedDetails = "bad")
+        val warmup = working.copy(id = 4, isWarmup = true)
+        val incomplete = working.copy(id = 5, completed = false)
+        val sets = listOf(imperial, working, corrupt, warmup, incomplete)
+        val days = generateSequence(ranges.queryStart) { it.plusDays(1).takeIf { d -> d <= ranges.queryEnd } }
+            .map { date -> TrainingCalendarDay(date, if (date == day) listOf(complete, partial) else emptyList(),
+                CalendarScheduleKind.UNKNOWN, null, null, null) }.toList()
+        val rows = sets.map { set ->
+            val full = set.sessionId == complete.id
+            AnalyticsWorkingSet(set, day.toString(), "Upper", full,
+                if (full) "completed" else "partial", null, null, emptyList())
+        }
+        val period = requireNotNull(TrainingPeriodReports.calculate(ranges, days, rows, today).current)
+        val reports = listOf(complete, partial).map { session ->
+            WorkoutReports.calculate(com.apexfit.app.data.SavedWorkoutFacts(session, sets.filter { it.sessionId == session.id }),
+                rows, emptyMap(), today)
+        }
+        val ui = sets.map { it.toUi() }
+        assertEquals(1, period.completedWorkouts)
+        assertEquals(1, period.partialWorkouts)
+        assertEquals(2, period.workingBouts)
+        assertEquals(21L, period.workingReps)
+        assertEquals(period.workingBouts, reports.sumOf { it.workingSets })
+        assertEquals(period.workingReps, reports.sumOf { it.workingReps })
+        assertEquals(period.workingReps, com.apexfit.app.ui.screens.receiptWorkingReps(ui))
+        assertEquals(period.workingBouts, com.apexfit.app.ui.screens.summarizeCompletedExercises(ui)
+            .sumOf { it.workingSets.size })
+        assertEquals(1, reports.sumOf { it.invalid })
     }
 }
