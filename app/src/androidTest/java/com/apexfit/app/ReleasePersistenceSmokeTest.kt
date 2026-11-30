@@ -37,6 +37,7 @@ class ReleasePersistenceSmokeTest {
         val restored = gson.fromJson(raw, ActiveSession::class.java)
         assertEquals("11111111-1111-4111-8111-111111111111", restored.sessionId)
         assertEquals(9, restored.schemaVersion)
+        assertNull(restored.liveBout)
         val ex = restored.exercises.single()
         assertEquals("bench-press", ex.exerciseId)
         assertEquals(20.0, ex.sets.single().weight, 0.0)
@@ -53,6 +54,31 @@ class ReleasePersistenceSmokeTest {
         assertTrue(writtenEx.has("progressionProposal"))
         assertEquals("TOTAL", writtenEx.getAsJsonObject("progressionProposal").get("basis").asString)
         assertEquals(20.0, writtenEx.getAsJsonArray("sets")[0].asJsonObject.get("weight").asDouble, 0.0)
+    }
+
+    @Test fun liveBoutDraftWireFieldsSurviveMinification() {
+        val raw = """
+          {"schemaVersion":10,"sessionId":"11111111-1111-4111-8111-111111111111",
+          "planSessionId":"42","sessionType":"Upper","startTime":1795900000000,"cursorIndex":0,
+          "exercises":[{"exerciseId":"bench-press","exerciseName":"Bench Press","muscleGroup":"Chest",
+          "sets":[{"setNumber":1,"weight":20.0,"reps":10,"completed":false,"isWarmup":false,"weightUnit":"kg"}]}],
+          "liveBout":{"exerciseKey":"bench-press","setIndex":0,
+          "payload":"v1|20.0|10|DROP|UNKNOWN|15.0,6,0,UNKNOWN"}}
+        """.trimIndent()
+        val gson = Gson()
+        val session = gson.fromJson(raw, ActiveSession::class.java)
+        val draft = requireNotNull(session.liveBout)
+        assertEquals(10, session.schemaVersion)
+        assertEquals("bench-press", draft.exerciseKey)
+        assertEquals(0, draft.setIndex)
+        assertEquals("v1|20.0|10|DROP|UNKNOWN|15.0,6,0,UNKNOWN", draft.payload)
+        assertFalse(session.exercises.single().sets.single().completed)
+        val json = JsonParser.parseString(gson.toJson(session)).asJsonObject
+        val written = json.getAsJsonObject("liveBout")
+        assertEquals(draft.exerciseKey, written.get("exerciseKey").asString)
+        assertEquals(draft.setIndex, written.get("setIndex").asInt)
+        assertEquals(draft.payload, written.get("payload").asString)
+        assertEquals(draft, gson.fromJson(gson.toJson(session), ActiveSession::class.java).liveBout)
     }
 
     @Test fun receiptAndNestedRecordsPreserveHistoricalWireNames() {
