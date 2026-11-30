@@ -434,7 +434,20 @@ fun WorkoutExecutionSubTab(
     val setSaveError by workoutExecutionViewModel.setSaveError.collectAsStateWithLifecycle()
     val savingSet by workoutExecutionViewModel.isSavingSet.collectAsStateWithLifecycle()
     val showRirOverlay by workoutExecutionViewModel.showRirOverlay.collectAsStateWithLifecycle()
-    var advancedEditor by remember { mutableStateOf(false) }
+    data class BoutCorrection(val sessionId: String, val exerciseKey: String,
+        val exerciseName: String, val index: Int, val original: com.apexfit.app.data.ActiveSet)
+    var advancedEditor by remember(liveSession?.sessionId) { mutableStateOf(false) }
+    var showBoutPicker by remember(liveSession?.sessionId) { mutableStateOf(false) }
+    var correction by remember(liveSession?.sessionId) { mutableStateOf<BoutCorrection?>(null) }
+    val savedBouts = liveSession?.let { session ->
+        session.exercises.flatMap { exercise ->
+            exercise.sets.mapIndexedNotNull { index, set ->
+                if (set.completed && !set.isWarmup && set.advancedDetails != null)
+                    BoutCorrection(session.sessionId, exercise.executionKey, exercise.exerciseName, index, set)
+                else null
+            }
+        }
+    }.orEmpty()
     val advancedExercise = liveSession?.exercises?.getOrNull(currentIdx)
     val advancedIndex = advancedExercise?.sets?.indexOfFirst { !it.completed && !it.isWarmup } ?: -1
     val advancedSet = advancedExercise?.sets?.getOrNull(advancedIndex)
@@ -443,6 +456,33 @@ fun WorkoutExecutionSubTab(
             if (workoutExecutionViewModel.logAdvancedBout(advancedExercise.executionKey, advancedIndex, weight, reps, details) != null)
                 advancedEditor = false
         })
+    }
+    if (showBoutPicker && !hasGroups) {
+        AlertDialog(onDismissRequest = { showBoutPicker = false },
+            title = { Text("Edit logged bout") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    savedBouts.forEach { target ->
+                        TextButton(enabled = !savingSet, onClick = {
+                            workoutExecutionViewModel.dismissSetSaveError()
+                            correction = target
+                            showBoutPicker = false
+                        }) {
+                            Text("${target.exerciseName} · Set ${target.original.setNumber} · ${target.original.weight} ${target.original.weightUnit} × ${target.original.reps}")
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { showBoutPicker = false }) { Text("Close") } })
+    }
+    correction?.let { target ->
+        key(target.sessionId, target.exerciseKey, target.index) {
+            AdvancedBoutEditor(target.original, correcting = true, saving = savingSet, error = setSaveError,
+                onDismiss = { correction = null; workoutExecutionViewModel.dismissSetSaveError() },
+                onSave = { weight, reps, details ->
+                    workoutExecutionViewModel.correctAdvancedBout(target.sessionId, target.exerciseKey,
+                        target.index, target.original, weight, reps, details) { correction = null }
+                })
+        }
     }
      val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -497,8 +537,8 @@ fun WorkoutExecutionSubTab(
         }
     }
 
-    LaunchedEffect(setSaveError, showRirOverlay) {
-        if (setSaveError != null && !showRirOverlay) {
+    LaunchedEffect(setSaveError, showRirOverlay, correction) {
+        if (setSaveError != null && !showRirOverlay && correction == null) {
             snackbarHostState.showSnackbar(setSaveError.orEmpty())
             workoutExecutionViewModel.dismissSetSaveError()
         }
@@ -889,6 +929,11 @@ fun WorkoutExecutionSubTab(
                             Text("Log drop set / rest-pause / failure")
                         }
                     }
+                    if (savedBouts.isNotEmpty() && !hasGroups) {
+                        TextButton(enabled = !savingSet && !showRirOverlay, onClick = { showBoutPicker = true }) {
+                            Text("Edit logged bout")
+                        }
+                    }
                     ExerciseListSection(
                         exercises = exercises,
                         currentIdx = currentIdx,
@@ -1043,14 +1088,27 @@ fun NewPlansSubTab(
 private fun AdvancedBoutEditor(
     set: com.apexfit.app.data.ActiveSet,
     onDismiss: () -> Unit,
-    onSave: (Double, Int, AdvancedSetDetails) -> Unit
+    onSave: (Double, Int, AdvancedSetDetails) -> Unit,
+    correcting: Boolean = false,
+    saving: Boolean = false,
+    error: String? = null
 ) {
-    var kind by remember { mutableStateOf(AdvancedSetKind.DROP) }
+    val original = remember(set) { AdvancedSets.details(set.weight, set.weightUnit, set.advancedDetails) }
+    var kind by remember { mutableStateOf(original?.kind ?: AdvancedSetKind.DROP) }
     var weight by remember { mutableStateOf(set.weight.toString()) }
     var reps by remember { mutableStateOf(set.reps.toString()) }
-    var outcome by remember { mutableStateOf(SetOutcome.UNKNOWN) }
+    var outcome by remember { mutableStateOf(original?.outcome ?: SetOutcome.UNKNOWN) }
     data class SegmentInput(val weight: String, val reps: String, val rest: String, val outcome: SetOutcome)
-    val rows = remember { mutableStateListOf(SegmentInput("", "", "0", SetOutcome.UNKNOWN)) }
+    val rows = remember {
+        mutableStateListOf<SegmentInput>().apply {
+            original?.continuations?.forEach { segment ->
+                val display = if (set.weightUnit.trim().lowercase(java.util.Locale.ROOT) in setOf("lb", "lbs"))
+                    segment.kg * AppConstants.KG_TO_LBS else segment.kg
+                add(SegmentInput(display.toString(), segment.reps.toString(), segment.restSeconds.toString(), segment.outcome))
+            }
+            if (isEmpty()) add(SegmentInput("", "", "0", SetOutcome.UNKNOWN))
+        }
+    }
     val parentKg = weight.toDoubleOrNull()?.fromDisplayWeightToKg(set.weightUnit)
     val segments = if (kind == AdvancedSetKind.WORKING) emptyList() else rows.mapNotNull {
         val kg = it.weight.toDoubleOrNull()?.fromDisplayWeightToKg(set.weightUnit) ?: return@mapNotNull null
@@ -1061,11 +1119,12 @@ private fun AdvancedBoutEditor(
     val details = AdvancedSetDetails(kind, outcome, segments)
     val valid = parentKg != null && reps.toIntOrNull()?.let { it in 1..1000 } == true &&
         (kind == AdvancedSetKind.WORKING || segments.size == rows.size) && AdvancedSets.valid(parentKg, details)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Log completed working bout") },
+    AlertDialog(onDismissRequest = { if (!saving) onDismiss() }, title = { Text(if (correcting) "Correct logged bout" else "Log completed working bout") },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Enter actual completed repetitions. Log the initial set and all continuations together; do not enter planned work.")
+                Text(if (correcting) "Correct actual recorded work. Your workout position and rest timer stay unchanged." else "Enter actual completed repetitions. Log the initial set and all continuations together; do not enter planned work.")
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 AdvancedSetKind.entries.forEach { option ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = kind == option, onClick = { kind = option })
@@ -1102,10 +1161,10 @@ private fun AdvancedBoutEditor(
                 Text("One working bout. No extra set credit or automatic progression. Failure is optional and is not recommended just to unlock a metric.",
                     style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
             }
-        }, confirmButton = { TextButton(enabled = valid, onClick = {
+        }, confirmButton = { TextButton(enabled = valid && !saving, onClick = {
             onSave(weight.toDouble(), reps.toInt(), details)
-        }) { Text("Save completed bout") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+        }) { Text(if (saving) "Saving…" else if (correcting) "Save correction" else "Save completed bout") } },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable

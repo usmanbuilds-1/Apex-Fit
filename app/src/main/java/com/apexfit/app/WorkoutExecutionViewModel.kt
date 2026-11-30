@@ -621,6 +621,30 @@ class WorkoutExecutionViewModel @Inject constructor(
         persistConfirmedSet(exerciseId, setIndex, weight, reps, 0, completed = true,
             advanceAfterCompletion = true, advanced = details)
 
+    fun correctAdvancedBout(
+        expectedSessionId: String, exerciseId: String, setIndex: Int,
+        original: com.apexfit.app.data.ActiveSet, weight: Double, reps: Int,
+        details: com.apexfit.app.utils.AdvancedSetDetails, onSaved: () -> Unit
+    ): Job? {
+        val raw = original.advancedDetails ?: return null
+        if (sessionManager.activeSession.value?.sessionId != expectedSessionId ||
+            isCommitting.get() || !_isSavingSet.compareAndSet(false, true)) return null
+        _setSaveError.value = null
+        return viewModelScope.launch {
+            try {
+                check(sessionManager.correctAdvancedBoutDurably(expectedSessionId, exerciseId, setIndex,
+                    original.weight, original.reps, raw, weight, reps, details))
+                onSaved()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _setSaveError.value = "Correction could not be saved. Your previous bout is unchanged. Reopen it to try again."
+            } finally {
+                _isSavingSet.value = false
+            }
+        }
+    }
+
     fun applyProgression(exerciseKey: String, proposal: com.apexfit.app.utils.ConfirmedProgressionProposal) {
         val active = sessionManager.activeSession.value ?: return
         if (isCommitting.get() || !_isSavingSet.compareAndSet(false, true)) return
