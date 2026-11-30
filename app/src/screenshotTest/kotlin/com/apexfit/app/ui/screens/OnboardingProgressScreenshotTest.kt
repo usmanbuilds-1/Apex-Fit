@@ -1,17 +1,15 @@
 package com.apexfit.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.apexfit.app.data.Exercise
-import com.apexfit.app.data.PersonalRecord
-import com.apexfit.app.data.PersonalRecordWithName
 import com.apexfit.app.data.RichTrainingSession
 import com.apexfit.app.data.MuscleRecoveryStatus
 import com.apexfit.app.data.OnboardingProfile
@@ -124,46 +122,6 @@ fun MuscleRecoveryWithTraining() {
 }
 
 @PreviewTest
-@Preview(widthDp = 390, heightDp = 1191, locale = "en-US")
-@Composable
-fun ProgressWithInsufficientWeighIns() {
-    ApexFitTheme {
-        Column(Modifier.fillMaxSize().background(ApexColors.Canvas).padding(20.dp)) {
-            ProgressHeader()
-            ProgressOverviewContent(
-                UiState.Success(listOf(
-                    UiWeightEntry(weight = 78.7, date = "2026-11-08"),
-                    UiWeightEntry(weight = 78.4, date = "2026-11-15")
-                )),
-                listOf(
-                    RichTrainingSession(date = "2026-11-09", sessionType = "Upper Body A", completed = true),
-                    RichTrainingSession(date = "2026-11-11", sessionType = "Lower Body A", completed = true),
-                    RichTrainingSession(date = "2026-11-13", sessionType = "Upper Body B", completed = true),
-                    RichTrainingSession(date = "2026-11-15", sessionType = "Lower Body B", completed = true)
-                ), LocalDate.parse("2026-11-15"), "Gain Muscle", "kg",
-                listOf(
-                    PersonalRecordWithName(
-                        PersonalRecord("bench-1rm", "barbell-bench-press", "estimated_1rm", 48.5, "2026-11-15"),
-                        "Bench Press"
-                    ),
-                    PersonalRecordWithName(
-                        PersonalRecord("lateral-raise-weight", "dumbbell-lateral-raise", "max_weight", 16.0, "2026-11-14"),
-                        "Dumbbell Lateral Raise"
-                    )
-                ), 4,
-                UiState.Success(listOf(
-                    MuscleRecoveryStatus("Shoulders", 18, 0.55f, "2026-11-14"),
-                    MuscleRecoveryStatus("Chest", 0, 1f, "2026-11-14"),
-                    MuscleRecoveryStatus("Back", 0, 1f, "2026-11-12")
-                )),
-                onLogWeight = {}, onOpenRecords = {}, onOpenHistory = {}, onOpenMeasurements = {},
-                onOpenVolume = {}, onOpenRecovery = {}, onOpenFatigue = {}
-            )
-        }
-    }
-}
-
-@PreviewTest
 @Preview(widthDp = 390, heightDp = 884, locale = "en-US")
 @Composable
 fun NutritionWithLoggedMacros() {
@@ -190,43 +148,81 @@ fun NutritionWithNoTarget() {
     }
 }
 
+private val progressTwoDatedWeighIns = UiState.Success(listOf(
+    UiWeightEntry(weight = 78.7, date = "2026-11-22"),
+    UiWeightEntry(weight = 78.4, date = "2026-11-29")
+))
+
 @PreviewTest
-@Preview(widthDp = 390, heightDp = 1100, locale = "en-US")
+@Preview(widthDp = 390, heightDp = 844, locale = "en-US")
 @Composable
-fun ProgressWithDatedWeightTrend() {
+fun ProgressWithInsufficientWeighIns() = ProgressOverviewPreview(progressTwoDatedWeighIns)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 800, fontScale = 1.3f, locale = "en-US")
+@Composable
+fun ProgressWithLargerText() = ProgressOverviewPreview(progressTwoDatedWeighIns)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 800, fontScale = 1.3f, locale = "en-US")
+@Composable
+fun ProgressWithLargerTextScrolled() = ProgressOverviewPreview(progressTwoDatedWeighIns, scrolled = true)
+
+@PreviewTest
+@Preview(widthDp = 390, heightDp = 844, locale = "en-US")
+@Composable
+fun ProgressWithDatedWeightTrend() = ProgressOverviewPreview(UiState.Success(listOf(
+    UiWeightEntry(weight = 78.8, date = "2026-11-15"),
+    UiWeightEntry(weight = 78.5, date = "2026-11-22"),
+    UiWeightEntry(weight = 78.4, date = "2026-11-29")
+)))
+
+@PreviewTest
+@Preview(widthDp = 390, heightDp = 844, locale = "en-US")
+@Composable
+fun ProgressWithoutHistory() = ProgressOverviewPreview(UiState.Success(emptyList()), hasTraining = false)
+
+@PreviewTest
+@Preview(widthDp = 390, heightDp = 844, locale = "en-US")
+@Composable
+fun ProgressWithLoadingWeight() = ProgressOverviewPreview(UiState.Loading)
+
+@PreviewTest
+@Preview(widthDp = 390, heightDp = 844, locale = "en-US")
+@Composable
+fun ProgressWithWeightError() = ProgressOverviewPreview(UiState.Error("Unable to read weight history"))
+
+@Composable
+private fun ProgressOverviewPreview(
+    weights: UiState<List<UiWeightEntry>>,
+    hasTraining: Boolean = true,
+    scrolled: Boolean = false
+) {
+    val sessions = if (hasTraining) listOf(
+        RichTrainingSession(date = "2026-11-24", sessionType = "Upper Body A", completed = true),
+        RichTrainingSession(date = "2026-11-26", sessionType = "Upper Body B", completed = true)
+    ) else emptyList()
+    val training = if (hasTraining) listOf(
+        MuscleRecoveryStatus("Shoulders", 18, 0.55f, "2026-11-26")
+    ) else emptyList()
     ApexFitTheme {
-        Column(Modifier.fillMaxSize().background(ApexColors.Canvas).padding(20.dp)) {
-            ProgressHeader()
-            ProgressOverviewContent(
-                UiState.Success(listOf(
-                    UiWeightEntry(weight = 79.0, date = "2026-11-01"),
-                    UiWeightEntry(weight = 78.6, date = "2026-11-08"),
-                    UiWeightEntry(weight = 78.4, date = "2026-11-15")
-                )),
-                listOf(
-                    RichTrainingSession(date = "2026-11-09", sessionType = "Upper Body A", completed = true),
-                    RichTrainingSession(date = "2026-11-11", sessionType = "Lower Body A", completed = true),
-                    RichTrainingSession(date = "2026-11-13", sessionType = "Upper Body B", completed = true),
-                    RichTrainingSession(date = "2026-11-15", sessionType = "Lower Body B", completed = true)
-                ), LocalDate.parse("2026-11-15"), "Gain Muscle", "kg",
-                listOf(
-                    PersonalRecordWithName(
-                        PersonalRecord("bench-1rm", "barbell-bench-press", "estimated_1rm", 48.5, "2026-11-15"),
-                        "Bench Press"
-                    ),
-                    PersonalRecordWithName(
-                        PersonalRecord("lateral-raise-weight", "dumbbell-lateral-raise", "max_weight", 16.0, "2026-11-14"),
-                        "Dumbbell Lateral Raise"
+        Column(Modifier.fillMaxSize().background(ApexColors.Canvas)) {
+            ProgressOverviewHeader(onOpenGoals = {})
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val minContentHeight = (maxHeight - 24.dp).coerceAtLeast(0.dp)
+                val scrollState = rememberScrollState(if (scrolled) Int.MAX_VALUE else 0)
+                Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = ProgressOverviewInset)) {
+                    ProgressOverviewContent(
+                        weights, sessions, LocalDate.parse("2026-11-29"), "Maintain weight", "kg",
+                        4, UiState.Success(training),
+                        onLogWeight = {}, onOpenRecords = {}, onOpenHistory = {}, onOpenMeasurements = {},
+                        onOpenVolume = {}, onOpenRecovery = {}, onOpenFatigue = {}, onOpenStrength = {},
+                        onOpenCalendar = {}, onOpenPhotos = {},
+                        modifier = Modifier.fillMaxWidth().heightIn(min = minContentHeight).padding(vertical = 12.dp)
                     )
-                ), 4,
-                UiState.Success(listOf(
-                    MuscleRecoveryStatus("Shoulders", 18, 0.55f, "2026-11-14"),
-                    MuscleRecoveryStatus("Chest", 0, 1f, "2026-11-14"),
-                    MuscleRecoveryStatus("Back", 0, 1f, "2026-11-12")
-                )),
-                onLogWeight = {}, onOpenRecords = {}, onOpenHistory = {}, onOpenMeasurements = {},
-                onOpenVolume = {}, onOpenRecovery = {}, onOpenFatigue = {}
-            )
+                }
+            }
+            BottomNavBar(activeTab = 3, onTabSelected = {})
         }
     }
 }

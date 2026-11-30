@@ -402,12 +402,12 @@ fun ProgressMainTabContent(
     BackHandler(enabled = activeSubTab != 0) { activeSubTab = 0 }
     val fatigueInfo by algorithmViewModel.fatigueResult.collectAsStateWithLifecycle()
     val deloadResult by algorithmViewModel.deloadRecommendation.collectAsStateWithLifecycle()
-    val records by progressViewModel.personalRecords.collectAsStateWithLifecycle()
     val recovery by progressViewModel.muscleRecoveryStatuses.collectAsStateWithLifecycle()
     val weeklyTarget by fitnessViewModel.weeklyWorkouts.collectAsStateWithLifecycle()
     val today by homeViewModel.todayDate.collectAsStateWithLifecycle()
     val goal by fitnessViewModel.goal.collectAsStateWithLifecycle()
-    val recordedSessions by homeViewModel.completedSessions.collectAsStateWithLifecycle(initialValue = emptyList())
+    val recordedSessions: List<com.apexfit.app.data.RichTrainingSession>? by
+        homeViewModel.completedSessions.collectAsStateWithLifecycle(initialValue = null)
     val weightHistoryState: UiState<List<com.apexfit.app.ui.models.UiWeightEntry>> =
         if (activeSubTab != 1) homeViewModel.weightHistory.collectAsStateWithLifecycle().value
         else UiState.Success(emptyList())
@@ -494,16 +494,18 @@ fun ProgressMainTabContent(
 
     Scaffold(
         containerColor = DarkBackground,
+        topBar = { if (activeSubTab == 0) ProgressOverviewHeader(onOpenGoals) },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = if (activeSubTab == 0) ProgressOverviewInset else 16.dp),
+            contentPadding = PaddingValues(0.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-        item {
+        if (activeSubTab != 0) item {
             ProgressHeader(Modifier.padding(top = 16.dp))
         }
         if (activeSubTab != 0) item {
@@ -512,7 +514,7 @@ fun ProgressMainTabContent(
         if (activeSubTab == 0) item {
             ProgressOverviewContent(
                 weightHistoryState, recordedSessions, java.time.LocalDate.parse(today), goal, units,
-                records, weeklyTarget, recovery,
+                weeklyTarget, recovery,
                 onLogWeight = {
                     homeViewModel.clearWeightLogError()
                     showLogWeight = true
@@ -525,7 +527,8 @@ fun ProgressMainTabContent(
                 onOpenFatigue = { activeSubTab = 1 },
                 onOpenStrength = onOpenStrength,
                 onOpenCalendar = onOpenCalendar,
-                onOpenGoals = onOpenGoals
+                onOpenPhotos = onOpenPhotos,
+                modifier = Modifier.fillParentMaxHeight().padding(vertical = 12.dp)
             )
         }
 

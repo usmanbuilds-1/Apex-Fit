@@ -15,6 +15,14 @@ When adding or changing a feature:
 
 If a feature-specific spec conflicts with this file, **this file wins unless the conflict is explicitly resolved in a later committed design decision**.
 
+## Product
+
+APEX FIT helps strength trainees plan and perform workouts, log nutrition, and review changes over time. In the gym, the app must make logging fast and readable. Between sessions, it should make the user's own history easy to explore, including custom and imported workouts.
+
+## Art direction
+
+Night Ledger uses the existing charcoal surfaces, Archivo type, and mineral blue for key actions and meaningful data. Progress uses flat groups that lead from a quick reading to the underlying history. On the overview, Body leads with weight, Strength leads to exercise trends and personal records, and Training leads to workout history, calendar and reports, volume, recovery, and fatigue. Goals has one shared entry in the header.
+
 ## Product flow
 
 Bottom navigation stays exactly:
