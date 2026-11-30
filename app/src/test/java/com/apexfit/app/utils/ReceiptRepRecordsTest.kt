@@ -50,5 +50,7 @@ class ReceiptRepRecordsTest {
         val broken = Gson().fromJson("""{"setId":99,"loadGrams":20000}""", ReceiptRepRecord::class.java)
         val other = set.copy(id = 99)
         assertEquals(listOf(record), ReceiptRepRecords.validate(listOf(broken, null, record), listOf(set, other)))
+        val sameIdBroken = Gson().fromJson("""{"setId":42,"loadGrams":20000}""", ReceiptRepRecord::class.java)
+        assertTrue(ReceiptRepRecords.validate(listOf(record, sameIdBroken), listOf(set)).isEmpty())
     }
 }

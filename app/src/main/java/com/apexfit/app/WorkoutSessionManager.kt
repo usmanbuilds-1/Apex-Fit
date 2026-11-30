@@ -606,7 +606,8 @@ class WorkoutSessionManager(
             val ex = edited.exercises[indexBefore]
             val sets = ex.sets.toMutableList()
             sets[setIndex] = sets[setIndex].copy(advancedDetails =
-                AdvancedSets.encode(weight.fromDisplayWeightToKg(original.weightUnit), advanced))
+                AdvancedSets.encode(weight.fromDisplayWeightToKg(original.weightUnit), advanced),
+                rpe = 0, repsInReserve = com.apexfit.app.utils.EffortSelection.UNRATED, setObservation = null)
             edited = edited.copy(exercises = edited.exercises.toMutableList().apply { set(indexBefore, ex.copy(sets = sets)) })
         }
         if (!advanceAfterCompletion || !completed) return@mutateDraftDurably edited
@@ -649,7 +650,7 @@ class WorkoutSessionManager(
         if (!AdvancedSets.valid(kg, details)) return@mutateDraftDurably null
         val encoded = AdvancedSets.encode(kg, details)
         val corrected = original.copy(weight = weight, reps = reps, advancedDetails = encoded,
-            rpe = 0, repsInReserve = null, setObservation = null)
+            rpe = 0, repsInReserve = com.apexfit.app.utils.EffortSelection.UNRATED, setObservation = null)
         val sets = exercise.sets.toMutableList().apply { set(setIndex, corrected) }
         session.copy(exercises = session.exercises.toMutableList().apply {
             set(index, exercise.copy(sets = sets))

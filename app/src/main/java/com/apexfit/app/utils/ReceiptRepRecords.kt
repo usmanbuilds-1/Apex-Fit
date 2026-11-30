@@ -36,7 +36,12 @@ object ReceiptRepRecords {
         // Gson can deserialize null elements despite the Kotlin wire type. Conflicting
         // claims for the same set are ambiguous; identical duplicates are harmless.
         return records.filterNotNull().groupBy { it.setId }.values
-            .mapNotNull { claims -> claims.distinct().singleOrNull() }.filter { record ->
+            .mapNotNull { claims ->
+                // Do not hash Gson objects: missing non-null wire fields can make
+                // a generated data-class hashCode throw before validation.
+                val first = claims.first()
+                first.takeIf { runCatching { claims.all { claim -> claim == first } }.getOrDefault(false) }
+            }.filter { record ->
             runCatching {
                 val set = byId[record.setId] ?: return@runCatching false
                 val grams = RepRecords.loadGrams(AdvancedSets.parentKg(set.weight, set.weightUnit))
