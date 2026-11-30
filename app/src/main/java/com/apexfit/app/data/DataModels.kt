@@ -404,6 +404,10 @@ data class ActiveCircuit(
 data class ActiveWorkoutGroup(val key: String, val firstIndex: Int, val memberCount: Int,
                               val transitionRestSeconds: Int, val roundRestSeconds: Int)
 
+/** Persisted unfinished working bout; never a completed exercise-set row. */
+@Keep
+data class ActiveBoutDraft(val exerciseKey: String, val setIndex: Int, val payload: String)
+
 @Keep
 data class ActiveSession(
     val planSessionId: String,
@@ -412,7 +416,7 @@ data class ActiveSession(
     val readinessScore: Int? = null,
     val notes: String? = null,
     val exercises: MutableList<ActiveExercise>,
-    val schemaVersion: Int = 9,
+    val schemaVersion: Int = 10,
     val sessionId: String = java.util.UUID.randomUUID().toString(),
     val cursorIndex: Int? = null,
     val skippedOccurrenceIndices: List<Int>? = null,
@@ -422,10 +426,11 @@ data class ActiveSession(
     val scheduleOccurrenceId: String? = null,
     val reservedOccurrenceId: String? = null,
     val reservationRecordedAt: Long? = null,
-    val permanentGroups: List<ActiveWorkoutGroup>? = null
+    val permanentGroups: List<ActiveWorkoutGroup>? = null,
+    val liveBout: ActiveBoutDraft? = null
 ) {
     companion object {
-        const val CURRENT_VERSION = 9
+        const val CURRENT_VERSION = 10
     }
 }
 

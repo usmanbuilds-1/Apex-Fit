@@ -60,3 +60,37 @@ internal data class LiveAdvancedBout(
         }
     }
 }
+
+/** Pure state transitions for the session-local draft. Caller must durably save before publishing. */
+internal object LiveBoutDrafts {
+    fun valid(session: com.apexfit.app.data.ActiveSession): Boolean {
+        val draft = session.liveBout ?: return true
+        return runCatching {
+            if (CircuitExecution.hasGroups(session) || session.restCheckpoint != null) return false
+            val exercise = session.exercises.getOrNull(WorkoutResumeState.cursor(session)) ?: return false
+            if (exercise.executionKey != draft.exerciseKey ||
+                draft.setIndex != exercise.sets.indexOfFirst { !it.completed && !it.isWarmup }) return false
+            val target = exercise.sets.getOrNull(draft.setIndex) ?: return false
+            !target.completed && !target.isWarmup && target.advancedDetails == null &&
+                target.setObservation == null && LiveAdvancedBout.decode(draft.payload) != null
+        }.getOrDefault(false)
+    }
+
+    fun begin(session: com.apexfit.app.data.ActiveSession, exerciseKey: String, setIndex: Int,
+              initial: LiveAdvancedBout): com.apexfit.app.data.ActiveSession? {
+        if (session.liveBout != null || !initial.valid() || initial.continuations.isNotEmpty()) return null
+        return session.copy(liveBout = com.apexfit.app.data.ActiveBoutDraft(exerciseKey, setIndex, initial.encode()))
+            .takeIf(::valid)
+    }
+
+    fun append(session: com.apexfit.app.data.ActiveSession, expected: com.apexfit.app.data.ActiveBoutDraft,
+               segment: SetContinuation): com.apexfit.app.data.ActiveSession? {
+        if (session.liveBout != expected || !valid(session)) return null
+        val next = LiveAdvancedBout.decode(expected.payload)?.append(segment) ?: return null
+        return session.copy(liveBout = expected.copy(payload = next.encode())).takeIf(::valid)
+    }
+
+    fun discard(session: com.apexfit.app.data.ActiveSession,
+                expected: com.apexfit.app.data.ActiveBoutDraft): com.apexfit.app.data.ActiveSession? =
+        if (session.liveBout == expected && valid(session)) session.copy(liveBout = null) else null
+}

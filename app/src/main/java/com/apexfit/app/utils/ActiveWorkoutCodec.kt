@@ -57,6 +57,7 @@ internal object ActiveWorkoutCodec {
         }
         val migrated = version != ActiveSession.CURRENT_VERSION
         if (migrated) {
+            if (version < 10) json.remove("liveBout")
             if (version < 9) json.remove("permanentGroups")
             if (version < 8) {
                 json.remove("reservedOccurrenceId")
@@ -86,6 +87,7 @@ internal object ActiveWorkoutCodec {
             exercise.copy(occurrenceKey = keys[index].takeIf { it != exercise.exerciseId })
         }.toMutableList()) else decoded
         require(CircuitExecution.valid(session)) { "Invalid saved circuit or permanent group" }
+        require(LiveBoutDrafts.valid(session)) { "Invalid unfinished advanced bout" }
         return Decoded(session, migrated, normalized, version == 1)
     }
 }
