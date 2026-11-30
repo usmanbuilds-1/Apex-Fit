@@ -54,4 +54,42 @@ class LiveRepPreviewTest {
         assertNull(LiveRepPreview.request(active(pending()), "wrong", 0, 20.0, 8, RecordedLoadBasis.TOTAL, "A"))
         assertNull(LiveRepPreview.evaluate(request(), listOf(history().copy(sessionId = "draft")), confirmed()))
     }
+
+    @Test fun poundsAndKilogramsShareTheSameGramComparison() {
+        val kg = 20.0
+        val pounds = kg * AppConstants.KG_TO_LBS
+        val req = requireNotNull(LiveRepPreview.request(active(pending().copy(weightUnit = "lbs")),
+            "bench", 0, pounds, 8, RecordedLoadBasis.TOTAL, "Rack A"))
+        assertEquals(request().candidateGrams, req.candidateGrams)
+        assertNull(LiveRepPreview.evaluate(req, listOf(history(kg)), confirmed()))
+        assertEquals(LiveRepPreview.Status.POTENTIAL_RECORD,
+            LiveRepPreview.evaluate(req, listOf(history(19.0)), confirmed()))
+    }
+
+    @Test fun sameDayHistoryUsesBestAndFutureDatedHistoryIsExcluded() {
+        val sameDay = history(25.0).copy(date = date)
+        assertNull(LiveRepPreview.evaluate(request(), listOf(sameDay), confirmed()))
+        assertEquals(LiveRepPreview.Status.FIRST_COMPARABLE,
+            LiveRepPreview.evaluate(request(), listOf(sameDay.copy(date = date.plusDays(1))), confirmed()))
+    }
+
+    @Test fun repeatedExerciseOccurrencesCompareOnlySameCatalogAndSetup() {
+        val done = pending().copy(completed = true, weight = 25.0,
+            setObservation = SetObservationCodec.encode(SetObservation(25.0, 8, null, RecordedLoadBasis.TOTAL, "Rack A")))
+        val session = active(pending()).copy(cursorIndex = 1, exercises = mutableListOf(
+            ActiveExercise("bench", "Bench", "Chest", mutableListOf(done), occurrenceKey = "bench-1"),
+            ActiveExercise("bench", "Bench", "Chest", mutableListOf(pending()), occurrenceKey = "bench-2")))
+        val req = requireNotNull(LiveRepPreview.request(session, "bench-2", 0, 20.0, 8, RecordedLoadBasis.TOTAL, "Rack A"))
+        assertEquals(25_000L, req.draftBestGrams)
+        assertNull(LiveRepPreview.evaluate(req, emptyList(), emptyMap()))
+        val differentSetup = requireNotNull(LiveRepPreview.request(session, "bench-2", 0, 20.0, 8, RecordedLoadBasis.TOTAL, "Rack B"))
+        assertEquals(0L, differentSetup.draftBestGrams)
+    }
+
+    @Test fun unknownLegacyDateAndOpenRestDoNotProducePreview() {
+        val session = active(pending())
+        assertNull(LiveRepPreview.request(session.copy(startedLocalDate = null), "bench", 0, 20.0, 8, RecordedLoadBasis.TOTAL, "A"))
+        val rest = com.apexfit.app.data.ActiveRestCheckpoint("bench", 0, 1000, 61000, 1, 60)
+        assertNull(LiveRepPreview.request(session.copy(restCheckpoint = rest), "bench", 0, 20.0, 8, RecordedLoadBasis.TOTAL, "A"))
+    }
 }

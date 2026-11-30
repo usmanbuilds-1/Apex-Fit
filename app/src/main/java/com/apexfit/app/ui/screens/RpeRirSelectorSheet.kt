@@ -404,7 +404,8 @@ fun RirSelectorOverlay(
     val savingSet by workoutExecutionViewModel.isSavingSet.collectAsStateWithLifecycle()
     val activeDraft by workoutExecutionViewModel.activeSession.collectAsStateWithLifecycle()
     val previewRequest = remember(activeDraft, state, savingSet) {
-        if (!state.isVisible || state.hasLoggedSet || state.isShowingHistory || savingSet) null
+        if (!state.isVisible || state.hasLoggedSet || state.isShowingHistory || savingSet ||
+            state.sessionId == null || activeDraft?.sessionId != state.sessionId) null
         else LiveRepPreview.request(activeDraft, state.exerciseId, state.setIndex, state.weight,
             state.reps, state.loadBasis, state.loadSetup)
     }
