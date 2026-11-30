@@ -24,6 +24,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import com.apexfit.app.utils.LiveRepPreview
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,7 +88,8 @@ fun RpeRirSelectorSheet(
     freeWeightRepLimit: Boolean = false,
     onLoadBasis: ((com.apexfit.app.utils.RecordedLoadBasis?) -> Unit)? = null,
     onLoadSetup: (String) -> Unit = {},
-    onRepLimit: (Boolean) -> Unit = {}
+    onRepLimit: (Boolean) -> Unit = {},
+    recordPreviewText: String? = null
 ) {
     val scrollState = rememberScrollState()
     Column(
@@ -196,6 +200,8 @@ fun RpeRirSelectorSheet(
                     }
                 }
                 if (!hasLoggedSet) {
+                    recordPreviewText?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = ApexColors.TextSecondary, modifier = Modifier.padding(vertical = 6.dp)) }
                     if (!rated) Text("Choose an effort rating or log without one. Unrated sets do not establish effort-based progression.",
                         style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
                     TextButton(
@@ -396,6 +402,26 @@ fun RirSelectorOverlay(
 ) {
     val state by workoutExecutionViewModel.rirOverlayState.collectAsStateWithLifecycle()
     val savingSet by workoutExecutionViewModel.isSavingSet.collectAsStateWithLifecycle()
+    val activeDraft by workoutExecutionViewModel.activeSession.collectAsStateWithLifecycle()
+    val previewRequest = remember(activeDraft, state, savingSet) {
+        if (!state.isVisible || state.hasLoggedSet || state.isShowingHistory || savingSet) null
+        else LiveRepPreview.request(activeDraft, state.exerciseId, state.setIndex, state.weight,
+            state.reps, state.loadBasis, state.loadSetup)
+    }
+    val previewResult by produceState<Pair<LiveRepPreview.Request, LiveRepPreview.Status>?>(null, previewRequest) {
+        value = null
+        val request = previewRequest ?: return@produceState
+        delay(250) // Avoid reopening history queries for each setup-name keystroke.
+        workoutExecutionViewModel.observeRecordPreview(request).collect { status ->
+            value = status?.let { request to it }
+        }
+    }
+    val previewText = previewResult?.takeIf { it.first == previewRequest }?.second?.let {
+        when (it) {
+            LiveRepPreview.Status.FIRST_COMPARABLE -> "First comparable set · checked when workout is saved."
+            LiveRepPreview.Status.POTENTIAL_RECORD -> "Potential rep record · verified after workout save."
+        }
+    }
     val saveError by workoutExecutionViewModel.setSaveError.collectAsStateWithLifecycle()
     val activeExercises by workoutExecutionViewModel.activeExercises.collectAsStateWithLifecycle()
     val units by fitnessViewModel.units.collectAsStateWithLifecycle()
@@ -493,7 +519,8 @@ fun RirSelectorOverlay(
         loadBasis = state.loadBasis, loadSetup = state.loadSetup, freeWeightRepLimit = state.freeWeightRepLimit,
         onLoadBasis = workoutExecutionViewModel::selectLoadBasis,
         onLoadSetup = workoutExecutionViewModel::setLoadSetup,
-        onRepLimit = workoutExecutionViewModel::setFreeWeightRepLimit
+        onRepLimit = workoutExecutionViewModel::setFreeWeightRepLimit,
+        recordPreviewText = previewText
     )
 }
 

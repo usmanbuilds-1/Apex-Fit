@@ -19,6 +19,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import com.apexfit.app.utils.WorkoutResumeState
 import com.apexfit.app.utils.CircuitExecution
+import com.apexfit.app.utils.LiveRepPreview
+import com.apexfit.app.utils.StrengthAnalytics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -200,6 +202,20 @@ class WorkoutExecutionViewModel @Inject constructor(
 
     private val _rirOverlayState = MutableStateFlow(RirOverlayState())
     val rirOverlayState: StateFlow<RirOverlayState> = _rirOverlayState.asStateFlow()
+
+    internal fun observeRecordPreview(request: LiveRepPreview.Request): Flow<LiveRepPreview.Status?> =
+        combine(
+            dao.observeStrengthSets(request.exerciseId, java.time.LocalDate.of(1, 1, 1).toString(),
+                request.date.toString()),
+            dataStore.setLoadConfirmationsFlow
+        ) { rows, confirmations ->
+            LiveRepPreview.evaluate(request,
+                StrengthAnalytics.calculate(rows, request.exerciseId, java.time.LocalDate.of(1, 1, 1), request.date),
+                confirmations)
+        }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { error ->
+            android.util.Log.w("WorkoutExecutionVM", "Record preview unavailable", error)
+            emit(null)
+        }
 
     val showRirOverlay: StateFlow<Boolean> = _rirOverlayState.map { it.isVisible }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
