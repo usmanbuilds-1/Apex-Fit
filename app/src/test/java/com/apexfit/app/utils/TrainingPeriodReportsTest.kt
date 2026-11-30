@@ -83,7 +83,7 @@ class TrainingPeriodReportsTest {
             listOf(SetContinuation(20.0, 3, 20, SetOutcome.NOT_FAILURE)))
         val imperial = ExerciseSet(id = 1L, sessionId = complete.id, exerciseId = "curl",
             exerciseName = "Curl", muscleGroup = "Biceps", weight = 20.0 * AppConstants.KG_TO_LBS,
-            weightUnit = "lbs", reps = 10, rpe = 8, completed = true,
+            weightUnit = "lbs", reps = 10, rpe = 8, isWarmup = false, completed = true,
             advancedDetails = AdvancedSets.encode(20.0, details))
         val working = imperial.copy(id = 2, sessionId = partial.id, weight = 15.0, weightUnit = "kg",
             reps = 8, advancedDetails = null)

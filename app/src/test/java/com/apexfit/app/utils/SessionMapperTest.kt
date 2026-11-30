@@ -40,7 +40,7 @@ class SessionMapperTest {
         val abandoned = partial.copy(id = "abandoned", status = "abandoned")
         val row = ExerciseSet(id = 42, sessionId = partial.id, exerciseId = "row",
             exerciseName = "Row", muscleGroup = "Back", weight = 25.0, reps = 8,
-            rpe = 8, completed = true)
+            rpe = 8, isWarmup = false, completed = true)
         val rich = SessionMapper.buildRichSessions(listOf(partial, abandoned), listOf(row,
             row.copy(id = 43, completed = false), row.copy(id = 44, sessionId = abandoned.id)))
         assertFalse(rich.first().completed)

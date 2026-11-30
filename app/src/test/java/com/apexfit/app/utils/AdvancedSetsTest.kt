@@ -107,7 +107,7 @@ class AdvancedSetsTest {
         val date = LocalDate.parse("2026-11-28")
         val session = TrainingSession("s", date.toString(), "Upper", true, 30, 3)
         val valid = ExerciseSet(id = 1, sessionId = "s", exerciseId = "curl", exerciseName = "Curl",
-            muscleGroup = "Biceps", weight = 20.0, reps = 10, rpe = 8, completed = true,
+            muscleGroup = "Biceps", weight = 20.0, reps = 10, rpe = 8, isWarmup = false, completed = true,
             advancedDetails = AdvancedSets.encode(20.0, drop))
         val corrupt = valid.copy(id = 2, advancedDetails = "bad")
         val report = WorkoutReports.calculate(SavedWorkoutFacts(session, listOf(valid, corrupt)),

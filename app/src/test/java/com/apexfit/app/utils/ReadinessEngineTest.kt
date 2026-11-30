@@ -246,7 +246,7 @@ class ReadinessEngineTest {
                 exercises = listOf(com.apexfit.app.data.ExerciseLog("curl", "Curl", "Biceps", listOf(initial))))
         }
         fun score(set: com.apexfit.app.data.ExerciseSet) = ReadinessFinal.buildReadinessInputs(
-            completedSessions = sessions + com.apexfit.app.data.RichTrainingSession(date = getCurrentDate(),
+            sessions = sessions + com.apexfit.app.data.RichTrainingSession(date = getCurrentDate(),
                 sessionType = "Partial", completed = false, savedPartial = true,
                 exercises = listOf(com.apexfit.app.data.ExerciseLog("curl", "Curl", "Biceps", listOf(set)))),
             nutritionLog = emptyList(), bodyWeightKg = 70.0, calorieTarget = 2000)
