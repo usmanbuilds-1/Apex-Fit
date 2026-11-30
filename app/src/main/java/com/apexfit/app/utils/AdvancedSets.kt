@@ -46,17 +46,21 @@ object AdvancedSets {
         }.getOrNull()
     }
 
-    fun details(set: ExerciseSet): AdvancedSetDetails? = decode(set.weight, set.advancedDetails)
+    private fun parentKg(set: ExerciseSet): Double? = when (set.weightUnit.trim().lowercase(java.util.Locale.ROOT)) {
+        "kg" -> set.weight
+        "lb", "lbs" -> set.weight / AppConstants.KG_TO_LBS
+        else -> null
+    }?.takeIf { it.isFinite() && it >= 0.0 }
+
+    // Continuations are serialized in kg regardless of the parent's stored unit.
+    fun details(set: ExerciseSet): AdvancedSetDetails? =
+        parentKg(set)?.let { decode(it, set.advancedDetails) }
     fun totalReps(set: ExerciseSet): Long = set.reps.toLong() + (details(set)?.continuations?.sumOf { it.reps.toLong() } ?: 0L)
     /** Recorded kg-reps only, not comparable resistance or mechanical work. */
     fun recordedKgReps(set: ExerciseSet): Double? {
-        val kg = when (set.weightUnit.trim().lowercase(java.util.Locale.ROOT)) {
-            "kg" -> set.weight
-            "lb", "lbs" -> set.weight / AppConstants.KG_TO_LBS
-            else -> return null
-        }
-        if (!kg.isFinite() || kg < 0 || set.reps <= 0) return null
-        val details = decode(kg, set.advancedDetails)
+        val kg = parentKg(set) ?: return null
+        if (set.reps <= 0) return null
+        val details = details(set)
         if (set.advancedDetails != null && details == null) return null
         return (kg * set.reps + (details?.continuations?.sumOf { it.kg * it.reps } ?: 0.0))
             .takeIf { it.isFinite() }

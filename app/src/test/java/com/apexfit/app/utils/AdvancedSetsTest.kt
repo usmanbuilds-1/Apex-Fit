@@ -80,4 +80,26 @@ class AdvancedSetsTest {
         assertNull(AdvancedSets.recordedKgReps(set.copy(advancedDetails = "invalid")))
         assertEquals(200.0, AdvancedSets.recordedKgReps(set.copy(advancedDetails = null))!!, 1e-9)
     }
+
+    @Test fun poundsStoredParentDecodesKgContinuationsIdenticallyAcrossReports() {
+        val pause = AdvancedSetDetails(AdvancedSetKind.REST_PAUSE, SetOutcome.UNKNOWN,
+            listOf(SetContinuation(20.0, 3, 20, SetOutcome.NOT_FAILURE)))
+        val date = LocalDate.parse("2026-11-28")
+        val session = TrainingSession("s", date.toString(), "Upper", true, 30, 3)
+        val metric = ExerciseSet(id = 1, sessionId = "s", exerciseId = "curl", exerciseName = "Curl",
+            muscleGroup = "Biceps", weight = 20.0, reps = 10, rpe = 8,
+            isWarmup = false, completed = true, weightUnit = "kg",
+            advancedDetails = AdvancedSets.encode(20.0, pause))
+        val imperial = metric.copy(weight = 20.0 * AppConstants.KG_TO_LBS, weightUnit = "lbs")
+        assertEquals(pause, AdvancedSets.details(imperial))
+        assertEquals(AdvancedSets.totalReps(metric), AdvancedSets.totalReps(imperial))
+        assertEquals(13L, AdvancedSets.totalReps(imperial))
+        assertEquals(260.0, requireNotNull(AdvancedSets.recordedKgReps(imperial)), 1e-8)
+        val metricReport = WorkoutReports.calculate(SavedWorkoutFacts(session, listOf(metric)), emptyList(), emptyMap(), date)
+        val imperialReport = WorkoutReports.calculate(SavedWorkoutFacts(session, listOf(imperial)), emptyList(), emptyMap(), date)
+        assertEquals(metricReport.workingReps, imperialReport.workingReps)
+        assertEquals(metricReport.workingSets, imperialReport.workingSets)
+        assertNull(AdvancedSets.details(imperial.copy(weightUnit = "unknown")))
+        assertNull(AdvancedSets.recordedKgReps(imperial.copy(weightUnit = "unknown")))
+    }
 }
