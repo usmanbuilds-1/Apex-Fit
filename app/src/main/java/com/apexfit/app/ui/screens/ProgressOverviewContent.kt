@@ -112,50 +112,10 @@ internal fun ProgressOverviewContent(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text("Strength", style = MaterialTheme.typography.titleLarge)
-            if (onOpenStrength != null) TextButton(onClick = onOpenStrength) { Text("Exercise trends") }
+            if (onOpenStrength != null) TextButton(onClick = onOpenStrength) { Text("Records & trends") }
         }
-        val recentRecords = remember(strengthRecords) {
-            strengthRecords.groupBy { it.record.exerciseId }
-                .mapNotNull { (_, entries) ->
-                    entries.maxWithOrNull(compareBy<PersonalRecordWithName> { it.record.date }
-                        .thenBy {
-                            when (it.record.type) {
-                                "estimated_1rm" -> 3
-                                "max_weight" -> 2
-                                else -> 1
-                            }
-                        })
-                }
-                .sortedByDescending { it.record.date }
-                .take(2)
-        }
-        if (recentRecords.isEmpty()) {
-            Text("No personal records logged yet.", color = ApexColors.TextSecondary)
-        } else {
-            recentRecords.forEachIndexed { index, entry ->
-                val record = entry.record
-                val label = when (record.type) {
-                    "max_weight" -> "Heaviest set"
-                    "estimated_1rm" -> "Estimated 1RM"
-                    "volume" -> "Session volume"
-                    else -> record.type.replace('_', ' ')
-                }
-                val suffix = if (record.type == "volume") "$units × reps" else units
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(entry.displayName ?: record.exerciseId, style = MaterialTheme.typography.titleMedium)
-                        Text(label, color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("${record.value.toDisplayWeight(units)} $suffix", style = ApexTextStyles.dataMedium)
-                        Text(com.apexfit.app.utils.DateTimeUtils.formatDateForDisplay(record.date),
-                            color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (index < recentRecords.lastIndex) HorizontalDivider(color = ApexColors.BorderSubtle)
-            }
-        }
+        Text("Compare confirmed records by exercise, rep count and equipment setup.",
+            color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
         HorizontalDivider(color = ApexColors.BorderSubtle)
         Text("Consistency", style = MaterialTheme.typography.titleLarge)
         val week = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
@@ -209,7 +169,7 @@ internal fun ProgressOverviewContent(
         HorizontalDivider(color = ApexColors.BorderSubtle)
         Text("Explore", style = MaterialTheme.typography.titleLarge)
         listOf(
-            "Personal records" to onOpenRecords, "Measurements" to onOpenMeasurements,
+            "Legacy record archive" to onOpenRecords, "Measurements" to onOpenMeasurements,
             "Workout history" to onOpenHistory, "Training volume" to onOpenVolume,
             "Muscle recovery" to onOpenRecovery, "Fatigue & deload" to onOpenFatigue
         ).let { actions ->

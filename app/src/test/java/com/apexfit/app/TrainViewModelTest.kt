@@ -202,6 +202,8 @@ class TrainViewModelTest {
         assertEquals("bench", verified.single().exerciseId)
         assertEquals(10, verified.single().reps)
         assertEquals(10_000L, verified.single().loadGrams)
+        assertTrue(dao.getPRsForExercise("bench").isEmpty())
+        assertTrue(dao.getPRsForExercise("row").isEmpty())
         assertEquals(verified, receipts.last().verifiedRepRecords)
         // Recovery must read the original source-linked snapshot, not the legacy PR cache.
         testScope?.cancel()
