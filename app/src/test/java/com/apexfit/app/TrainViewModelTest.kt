@@ -240,7 +240,11 @@ class TrainViewModelTest {
         val changed = initial.copy(continuations = listOf(initial.continuations.single().copy(reps = 7)))
         assertFalse(manager.correctAdvancedBoutDurably(id, "bench", 0, 20.0, 8, raw, 10.0, 9, changed))
         assertEquals(before, manager.activeSession.value)
-        assertTrue(manager.correctAdvancedBoutDurably(id, "bench", 0, 20.0, 8, raw, 22.0, 9, changed))
+        val vm = WorkoutExecutionViewModel(application, repository, store, dao, manager)
+        var acknowledged = false
+        requireNotNull(vm.correctAdvancedBout(id, "bench", 0, original, 22.0, 9, changed) { acknowledged = true }).join()
+        assertTrue(acknowledged)
+        assertNull(vm.setSaveError.value)
         val after = requireNotNull(manager.activeSession.value)
         val corrected = after.exercises[0].sets[0]
         assertEquals(before.cursorIndex, after.cursorIndex)
@@ -249,7 +253,13 @@ class TrainViewModelTest {
         assertEquals(22.0, corrected.weight, 0.0)
         assertEquals(9, corrected.reps)
         assertEquals(changed, com.apexfit.app.utils.AdvancedSets.decode(22.0, corrected.advancedDetails))
-        assertFalse(manager.correctAdvancedBoutDurably(id, "bench", 0, 20.0, 8, raw, 25.0, 10, changed))
+        var staleAcknowledged = false
+        requireNotNull(vm.correctAdvancedBout(id, "bench", 0, original, 25.0, 10, changed) { staleAcknowledged = true }).join()
+        assertFalse(staleAcknowledged)
+        assertNotNull(vm.setSaveError.value)
+        assertFalse(vm.isSavingSet.value)
+        assertEquals(corrected, manager.activeSession.value!!.exercises[0].sets[0])
+        vm.viewModelScope.coroutineContext[Job]?.cancelChildren()
         assertFalse(manager.correctAdvancedBoutDurably("stale", "bench", 0, 22.0, 9,
             requireNotNull(corrected.advancedDetails), 25.0, 10, changed))
         testScope?.cancel()

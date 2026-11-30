@@ -634,7 +634,8 @@ class WorkoutExecutionViewModel @Inject constructor(
             try {
                 check(sessionManager.correctAdvancedBoutDurably(expectedSessionId, exerciseId, setIndex,
                     original.weight, original.reps, raw, weight, reps, details))
-                onSaved()
+                try { onSaved() }
+                catch (_: Exception) { _setSaveError.value = "Correction saved, but the editor could not close." }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

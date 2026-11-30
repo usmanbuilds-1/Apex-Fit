@@ -442,7 +442,7 @@ fun WorkoutExecutionSubTab(
     val savedBouts = liveSession?.let { session ->
         session.exercises.flatMap { exercise ->
             exercise.sets.mapIndexedNotNull { index, set ->
-                if (set.completed && !set.isWarmup && set.advancedDetails != null)
+                if (set.completed && !set.isWarmup && AdvancedSets.details(set.weight, set.weightUnit, set.advancedDetails) != null)
                     BoutCorrection(session.sessionId, exercise.executionKey, exercise.exerciseName, index, set)
                 else null
             }
@@ -1109,9 +1109,9 @@ private fun AdvancedBoutEditor(
             if (isEmpty()) add(SegmentInput("", "", "0", SetOutcome.UNKNOWN))
         }
     }
-    val parentKg = weight.toDoubleOrNull()?.fromDisplayWeightToKg(set.weightUnit)
+    val parentKg = weight.toDoubleOrNull()?.let { AdvancedSets.parentKg(it, set.weightUnit) }
     val segments = if (kind == AdvancedSetKind.WORKING) emptyList() else rows.mapNotNull {
-        val kg = it.weight.toDoubleOrNull()?.fromDisplayWeightToKg(set.weightUnit) ?: return@mapNotNull null
+        val kg = it.weight.toDoubleOrNull()?.let { value -> AdvancedSets.parentKg(value, set.weightUnit) } ?: return@mapNotNull null
         val count = it.reps.toIntOrNull() ?: return@mapNotNull null
         val rest = it.rest.toIntOrNull() ?: return@mapNotNull null
         SetContinuation(kg, count, rest, it.outcome)
