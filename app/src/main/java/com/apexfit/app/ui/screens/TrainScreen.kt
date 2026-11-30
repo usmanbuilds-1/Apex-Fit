@@ -1085,7 +1085,7 @@ fun NewPlansSubTab(
 
 
 @Composable
-private fun AdvancedBoutEditor(
+internal fun AdvancedBoutEditor(
     set: com.apexfit.app.data.ActiveSet,
     onDismiss: () -> Unit,
     onSave: (Double, Int, AdvancedSetDetails) -> Unit,
