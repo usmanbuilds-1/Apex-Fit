@@ -546,6 +546,7 @@ class WorkoutSessionManager(
         synchronized(stateLock) {
             if (committing || savingCriticalSet) return
             val session = _activeSession.value ?: return
+            if (session.liveBout != null) return
             val old = session.exercises.find { it.executionKey == exerciseId }?.sets?.getOrNull(setIndex) ?: return
             if (old.advancedDetails != null) return
             val updated = editedSet(session, exerciseId, setIndex, weight, reps, rpe, restTakenSeconds, completed, repsInReserve) ?: return
@@ -565,8 +566,20 @@ class WorkoutSessionManager(
         completed: Boolean, repsInReserve: Int? = null,
         advanceAfterCompletion: Boolean = false,
         advanced: AdvancedSetDetails? = null,
-        observation: com.apexfit.app.utils.SetObservation? = null
-    ): Boolean = mutateDraftDurably(expectedSessionId) { session ->
+        observation: com.apexfit.app.utils.SetObservation? = null,
+        expectedLiveBout: com.apexfit.app.data.ActiveBoutDraft? = null
+    ): Boolean = mutateDraftDurably(expectedSessionId, allowLiveBout = expectedLiveBout != null) { session ->
+        if (session.liveBout != expectedLiveBout) return@mutateDraftDurably null
+        if (expectedLiveBout != null) {
+            val draft = com.apexfit.app.utils.LiveAdvancedBout.decode(expectedLiveBout.payload) ?: return@mutateDraftDurably null
+            val target = session.exercises.firstOrNull { it.executionKey == exerciseId }?.sets?.getOrNull(setIndex)
+                ?: return@mutateDraftDurably null
+            val kg = AdvancedSets.parentKg(weight, target.weightUnit) ?: return@mutateDraftDurably null
+            if (!com.apexfit.app.utils.LiveBoutDrafts.valid(session) || expectedLiveBout.exerciseKey != exerciseId ||
+                expectedLiveBout.setIndex != setIndex || !completed || !advanceAfterCompletion || observation != null ||
+                kotlin.math.abs(kg - draft.parentKg) > 0.000001 || reps != draft.parentReps || advanced != draft.completedDetails())
+                return@mutateDraftDurably null
+        }
         if (!completed && session.restCheckpoint?.let { it.exerciseKey == exerciseId && it.setIndex == setIndex } == true)
             return@mutateDraftDurably null
         val indexBefore = session.exercises.indexOfFirst { it.executionKey == exerciseId }
@@ -591,6 +604,7 @@ class WorkoutSessionManager(
         }
         var edited = editedSet(session, exerciseId, setIndex, weight, reps, rpe,
             restTakenSeconds, completed, repsInReserve) ?: return@mutateDraftDurably null
+        if (expectedLiveBout != null) edited = edited.copy(liveBout = null)
         if (observation != null) {
             if (!completed || original.isWarmup || advanced != null ||
                 !com.apexfit.app.utils.SetObservationCodec.valid(observation) ||
@@ -657,6 +671,36 @@ class WorkoutSessionManager(
         })
     }
 
+    internal suspend fun beginLiveBoutDurably(expectedSessionId: String, exerciseKey: String,
+        setIndex: Int, initial: com.apexfit.app.utils.LiveAdvancedBout): Boolean =
+        mutateDraftDurably(expectedSessionId) { com.apexfit.app.utils.LiveBoutDrafts.begin(it, exerciseKey, setIndex, initial) }
+
+    internal suspend fun appendLiveBoutDurably(expectedSessionId: String, expected: com.apexfit.app.data.ActiveBoutDraft,
+        segment: com.apexfit.app.utils.SetContinuation): Boolean =
+        mutateDraftDurably(expectedSessionId, allowLiveBout = true) {
+            com.apexfit.app.utils.LiveBoutDrafts.append(it, expected, segment)
+        }
+
+    internal suspend fun discardLiveBoutDurably(expectedSessionId: String, expected: com.apexfit.app.data.ActiveBoutDraft): Boolean =
+        mutateDraftDurably(expectedSessionId, allowLiveBout = true) {
+            com.apexfit.app.utils.LiveBoutDrafts.discard(it, expected)
+        }
+
+    internal suspend fun finishLiveBoutDurably(expectedSessionId: String, expected: com.apexfit.app.data.ActiveBoutDraft): Boolean {
+        val session = activeSession.value?.takeIf { it.sessionId == expectedSessionId && it.liveBout == expected } ?: return false
+        val draft = com.apexfit.app.utils.LiveAdvancedBout.decode(expected.payload) ?: return false
+        val set = session.exercises.firstOrNull { it.executionKey == expected.exerciseKey }
+            ?.sets?.getOrNull(expected.setIndex) ?: return false
+        val weight = when (set.weightUnit.trim().lowercase(java.util.Locale.ROOT)) {
+            "kg" -> draft.parentKg
+            "lb", "lbs" -> draft.parentKg * com.apexfit.app.utils.AppConstants.KG_TO_LBS
+            else -> return false
+        }
+        return updateSetDurably(expectedSessionId, expected.exerciseKey, expected.setIndex,
+            weight, draft.parentReps, 0, 0, true, advanceAfterCompletion = true,
+            advanced = draft.completedDetails() ?: return false, expectedLiveBout = expected)
+    }
+
     fun isLiveRestCheckpoint(sessionId: String, checkpoint: ActiveRestCheckpoint): Boolean =
         synchronized(stateLock) { liveRestIdentity == (sessionId to checkpoint.startedElapsedMs) }
 
@@ -718,12 +762,13 @@ class WorkoutSessionManager(
             observedSeconds, true, set.repsInReserve)?.copy(restCheckpoint = null)
     }
 
-    private suspend fun mutateDraftDurably(expectedSessionId: String,
+    private suspend fun mutateDraftDurably(expectedSessionId: String, allowLiveBout: Boolean = false,
         transform: (ActiveSession) -> ActiveSession?): Boolean = commitMutex.withLock {
         val next = synchronized(stateLock) {
             if (committing || savingCriticalSet) return@synchronized null
             val session = _activeSession.value?.takeIf { it.sessionId == expectedSessionId } ?: return@synchronized null
-            transform(session)?.also { savingCriticalSet = true }
+            if (session.liveBout != null && !allowLiveBout) return@synchronized null
+            transform(session)?.takeIf(com.apexfit.app.utils.LiveBoutDrafts::valid)?.also { savingCriticalSet = true }
         } ?: return@withLock false
 
         try {
@@ -755,6 +800,7 @@ class WorkoutSessionManager(
      * Adds an extra set to the given exercise in-memory.
      */
     private fun withCustomSet(session: ActiveSession, exerciseId: String): ActiveSession? {
+        if (session.liveBout != null) return null
         val exercise = session.exercises.find { it.executionKey == exerciseId } ?: return null
         if (CircuitExecution.contains(session, session.exercises.indexOf(exercise))) return null
         if (exercise.sets.size >= 20) return null
@@ -781,6 +827,7 @@ class WorkoutSessionManager(
         synchronized(stateLock) {
         if (committing || savingCriticalSet) return false
         val session = _activeSession.value ?: return false
+        if (session.liveBout != null) return false
         val exercise = session.exercises.firstOrNull { it.executionKey == exerciseId } ?: return false
         if (CircuitExecution.contains(session, session.exercises.indexOf(exercise))) return false
         val sets = exercise.volumeAdjustment?.revert(exercise.sets) ?: return false
@@ -942,6 +989,7 @@ class WorkoutSessionManager(
             _activeSession.value?.takeIf { it.sessionId == requestedId }?.also { committing = true }
         } ?: return@withLock lastReceipt?.takeIf { it.sessionId == requestedId } ?: SessionCommitResult.empty()
         try {
+        check(session.liveBout == null) { "Finish or explicitly discard the unfinished working bout first." }
         // Finishing is itself an explicit end to any open rest interval.
         // Resolve the checkpoint in the same final snapshot; no separate UI
         // close/write race and no time inferred across a reboot.
