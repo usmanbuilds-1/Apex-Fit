@@ -628,6 +628,34 @@ class WorkoutSessionManager(
             now + seconds * 1000L, WorkoutResumeState.bootCount(appContext), seconds))
     }
 
+    /**
+     * Explicit correction of a completed extended bout. Compare the original
+     * recorded facts to reject a stale editor; keep cursor, completion time and
+     * any live inter-set rest checkpoint unchanged.
+     */
+    suspend fun correctAdvancedBoutDurably(
+        expectedSessionId: String, exerciseId: String, setIndex: Int,
+        expectedWeight: Double, expectedReps: Int, expectedDetails: String,
+        weight: Double, reps: Int, details: AdvancedSetDetails
+    ): Boolean = mutateDraftDurably(expectedSessionId) { session ->
+        val index = session.exercises.indexOfFirst { it.executionKey == exerciseId }
+        val exercise = session.exercises.getOrNull(index) ?: return@mutateDraftDurably null
+        val original = exercise.sets.getOrNull(setIndex) ?: return@mutateDraftDurably null
+        if (!original.completed || original.isWarmup || original.advancedDetails != expectedDetails ||
+            original.weight != expectedWeight || original.reps != expectedReps ||
+            CircuitExecution.hasGroups(session) || !weight.isFinite() || weight < 0 || reps !in 1..1000)
+            return@mutateDraftDurably null
+        val kg = AdvancedSets.parentKg(weight, original.weightUnit) ?: return@mutateDraftDurably null
+        if (!AdvancedSets.valid(kg, details)) return@mutateDraftDurably null
+        val encoded = AdvancedSets.encode(kg, details)
+        val corrected = original.copy(weight = weight, reps = reps, advancedDetails = encoded,
+            rpe = 0, repsInReserve = null, setObservation = null)
+        val sets = exercise.sets.toMutableList().apply { set(setIndex, corrected) }
+        session.copy(exercises = session.exercises.toMutableList().apply {
+            set(index, exercise.copy(sets = sets))
+        })
+    }
+
     fun isLiveRestCheckpoint(sessionId: String, checkpoint: ActiveRestCheckpoint): Boolean =
         synchronized(stateLock) { liveRestIdentity == (sessionId to checkpoint.startedElapsedMs) }
 
