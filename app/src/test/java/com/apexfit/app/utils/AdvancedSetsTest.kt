@@ -102,4 +102,20 @@ class AdvancedSetsTest {
         assertNull(AdvancedSets.details(imperial.copy(weightUnit = "unknown")))
         assertNull(AdvancedSets.recordedKgReps(imperial.copy(weightUnit = "unknown")))
     }
+
+    @Test fun corruptAdvancedBoutIsExcludedFromWorkingAnalyticsButRetainedInDetails() {
+        val date = LocalDate.parse("2026-11-28")
+        val session = TrainingSession("s", date.toString(), "Upper", true, 30, 3)
+        val valid = ExerciseSet(id = 1, sessionId = "s", exerciseId = "curl", exerciseName = "Curl",
+            muscleGroup = "Biceps", weight = 20.0, reps = 10, rpe = 8, completed = true,
+            advancedDetails = AdvancedSets.encode(20.0, drop))
+        val corrupt = valid.copy(id = 2, advancedDetails = "bad")
+        val report = WorkoutReports.calculate(SavedWorkoutFacts(session, listOf(valid, corrupt)),
+            emptyList(), emptyMap(), date)
+        assertFalse(TrainingEvidence.isWorkingSet(corrupt))
+        assertEquals(1, report.workingSets)
+        assertEquals(21L, report.workingReps)
+        assertEquals(1, report.invalid)
+        assertEquals(2, report.exercises.single().sets.size)
+    }
 }

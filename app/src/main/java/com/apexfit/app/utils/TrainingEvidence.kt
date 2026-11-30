@@ -7,7 +7,12 @@ import java.time.LocalDate
 /** Shared eligibility for logged working-set analytics, not physiological stimulus. */
 object TrainingEvidence {
     fun isWorkingSet(set: ExerciseSet): Boolean =
-        set.completed && !set.isWarmup && set.reps > 0 && set.weight.isFinite() && set.weight >= 0.0
+        isWorkingSet(set.completed, set.isWarmup, set.reps, set.weight, set.weightUnit, set.advancedDetails)
+
+    internal fun isWorkingSet(completed: Boolean, warmup: Boolean, reps: Int, weight: Double,
+                              unit: String, advancedDetails: String?): Boolean =
+        completed && !warmup && reps > 0 && weight.isFinite() && weight >= 0.0 &&
+            (advancedDetails == null || AdvancedSets.details(weight, unit, advancedDetails) != null)
 
     fun sessions(
         sessions: List<RichTrainingSession>,

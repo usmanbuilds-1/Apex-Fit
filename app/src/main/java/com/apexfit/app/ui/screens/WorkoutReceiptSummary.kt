@@ -2,17 +2,20 @@ package com.apexfit.app.ui.screens
 
 import com.apexfit.app.ui.models.UiExerciseSet
 import com.apexfit.app.utils.AdvancedSets
+import com.apexfit.app.utils.TrainingEvidence
+
+internal fun isReceiptWorkingSet(set: UiExerciseSet): Boolean =
+    TrainingEvidence.isWorkingSet(set.completed, set.isWarmup, set.reps, set.weight, set.weightUnit, set.advancedDetails)
 
 internal fun receiptWorkingReps(sets: List<UiExerciseSet>): Long =
-    sets.asSequence().filter { it.completed && !it.isWarmup && it.reps > 0 &&
-        it.weight.isFinite() && it.weight >= 0 }.sumOf {
-        it.reps.toLong() + (AdvancedSets.decode(it.weight, it.advancedDetails)
+    sets.asSequence().filter(::isReceiptWorkingSet).sumOf {
+        it.reps.toLong() + (AdvancedSets.details(it.weight, it.weightUnit, it.advancedDetails)
             ?.continuations?.sumOf { segment -> segment.reps.toLong() } ?: 0L)
     }
 
 private fun receiptRest(set: UiExerciseSet): Long =
     set.restTaken.coerceAtLeast(0).toLong() +
-        (AdvancedSets.decode(set.weight, set.advancedDetails)
+        (AdvancedSets.details(set.weight, set.weightUnit, set.advancedDetails)
             ?.continuations?.sumOf { it.restSeconds.toLong() } ?: 0L)
 
 internal data class ExerciseReceiptSummary(
@@ -24,7 +27,7 @@ internal data class ExerciseReceiptSummary(
 
 /** Groups the completed sets in the order the exercises first appeared in the session. */
 internal fun summarizeCompletedExercises(sets: List<UiExerciseSet>): List<ExerciseReceiptSummary> =
-    sets.filter { it.completed }
+    sets.filter { it.completed && (it.isWarmup || isReceiptWorkingSet(it)) }
         .groupBy { set ->
             set.occurrenceIndex?.let { "occurrence:$it" }
                 ?: set.exerciseId.takeIf(String::isNotBlank)?.let { "id:$it" }
@@ -35,7 +38,7 @@ internal fun summarizeCompletedExercises(sets: List<UiExerciseSet>): List<Exerci
             val first = exerciseSets.first()
             ExerciseReceiptSummary(
                 exerciseName = first.exerciseName.ifBlank { "Exercise" },
-                workingSets = exerciseSets.filterNot { it.isWarmup },
+                workingSets = exerciseSets.filter(::isReceiptWorkingSet),
                 warmupSets = exerciseSets.filter { it.isWarmup },
                 // Rest is stored on the set that was completed before that rest began.
                 actualRestSeconds = exerciseSets.sumOf { receiptRest(it) }

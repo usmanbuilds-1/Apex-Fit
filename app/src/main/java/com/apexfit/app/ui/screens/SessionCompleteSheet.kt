@@ -40,7 +40,8 @@ internal fun SessionCompleteSheet(
     onDismiss: () -> Unit,
     initiallyShowDetails: Boolean = false
 ) {
-    val workingSets = remember(sessionSets) { sessionSets.filter { it.completed && !it.isWarmup } }
+    val workingSets = remember(sessionSets) { sessionSets.filter(::isReceiptWorkingSet) }
+    val excludedWorkingSets = sessionSets.count { it.completed && !it.isWarmup && !isReceiptWorkingSet(it) }
     val names = remember(workingSets) { workingSets.associate { it.exerciseId to it.exerciseName } }
     val exerciseSummaries = remember(sessionSets) { summarizeCompletedExercises(sessionSets) }
     val totalRestSeconds = remember(sessionSets) { totalActualRestSeconds(sessionSets) }
@@ -83,7 +84,9 @@ internal fun SessionCompleteSheet(
             }
             val duration = if (receipt.durationMinutes > 0) "${receipt.durationMinutes} min · " else ""
             Text("$duration${receipt.setsCompleted} working sets · ${receiptWorkingReps(sessionSets)} working reps", color = ApexColors.TextSecondary)
-            Text("Total rest ${formatReceiptDuration(totalRestSeconds)}", color = ApexColors.TextSecondary)
+            Text("Recorded rest ${formatReceiptDuration(totalRestSeconds)}", color = ApexColors.TextSecondary)
+            if (excludedWorkingSets > 0) Text("$excludedWorkingSets completed set(s) excluded from working totals; review workout details.",
+                style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
             if (receipt.reservedOccurrenceId != null) {
                 val original = receipt.reservedOccurrenceId.split(':').getOrNull(1)
                 val date = original?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
@@ -102,11 +105,11 @@ internal fun SessionCompleteSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(sets.first().exerciseName, style = MaterialTheme.typography.titleMedium)
                         sets.forEach { set ->
-                            val load = numberFormat.format(set.weight.toDisplayWeight(units))
+                            val load = receiptLoadLabel(set, units, numberFormat)
                             val effort = if (set.rpe > 0) " · RPE ${set.rpe}" else ""
                             val warmup = if (set.isWarmup) " · Warm-up" else ""
                             val rest = " · Rest ${formatReceiptDuration(set.restTaken.toLong())}"
-                            Text("$load $units × ${set.reps}$effort$warmup$rest", color = ApexColors.TextSecondary)
+                            Text("$load × ${set.reps}$effort$warmup$rest", color = ApexColors.TextSecondary)
                             ReceiptContinuations(set, units, numberFormat)
                         }
                     }
@@ -221,9 +224,10 @@ private fun ReceiptSetLines(
     numberFormat: NumberFormat,
     prefix: String
 ) {
-    val firstWeight = sets.firstOrNull()?.weight ?: 0.0
+    val firstWeight = sets.firstOrNull()?.let { com.apexfit.app.utils.AdvancedSets.parentKg(it.weight, it.weightUnit) } ?: 0.0
     val sameLoggedLoad = firstWeight > 0.0 && sets.all {
-        it.advancedDetails == null && kotlin.math.abs(it.weight - firstWeight) < 0.001
+        it.advancedDetails == null && com.apexfit.app.utils.AdvancedSets.parentKg(it.weight, it.weightUnit)
+            ?.let { kg -> kotlin.math.abs(kg - firstWeight) < 0.001 } == true
     }
     if (sameLoggedLoad) {
         val load = numberFormat.format(firstWeight.toDisplayWeight(units))
@@ -234,7 +238,7 @@ private fun ReceiptSetLines(
     } else {
         sets.forEachIndexed { index, set ->
             val loadAndReps = if (set.weight > 0.0) {
-                "${numberFormat.format(set.weight.toDisplayWeight(units))} $units × ${set.reps} reps"
+                "${receiptLoadLabel(set, units, numberFormat)} × ${set.reps} reps"
             } else {
                 "${set.reps} reps · load not logged"
             }
@@ -244,10 +248,15 @@ private fun ReceiptSetLines(
     }
 }
 
+private fun receiptLoadLabel(set: UiExerciseSet, units: String, format: NumberFormat): String {
+    val kg = com.apexfit.app.utils.AdvancedSets.parentKg(set.weight, set.weightUnit)
+    return if (kg == null) "Load unavailable" else "${format.format(kg.toDisplayWeight(units))} $units"
+}
+
 @Composable
 private fun ReceiptContinuations(set: UiExerciseSet, units: String, format: NumberFormat) {
     if (set.advancedDetails == null) return
-    val details = com.apexfit.app.utils.AdvancedSets.decode(set.weight, set.advancedDetails)
+    val details = com.apexfit.app.utils.AdvancedSets.details(set.weight, set.weightUnit, set.advancedDetails)
     if (details == null) {
         Text("Continuation details unavailable", color = ApexColors.TextSecondary)
         return

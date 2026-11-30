@@ -75,4 +75,19 @@ class WorkoutReceiptSummaryTest {
         assertEquals(21L, receiptWorkingReps(sets))
         assertEquals(105L, totalActualRestSeconds(sets))
     }
+
+    @Test fun imperialAndMetricReceiptContinuationsAgreeAndCorruptBoutIsExcluded() {
+        val details = com.apexfit.app.utils.AdvancedSetDetails(
+            com.apexfit.app.utils.AdvancedSetKind.REST_PAUSE,
+            com.apexfit.app.utils.SetOutcome.UNKNOWN,
+            listOf(com.apexfit.app.utils.SetContinuation(20.0, 3, 20, com.apexfit.app.utils.SetOutcome.UNKNOWN)))
+        val metric = UiExerciseSet(weight = 20.0, reps = 10, rpe = 8, exerciseId = "curl",
+            restTaken = 90, advancedDetails = com.apexfit.app.utils.AdvancedSets.encode(20.0, details))
+        val imperial = metric.copy(weight = 20.0 * com.apexfit.app.utils.AppConstants.KG_TO_LBS, weightUnit = "lbs")
+        val corrupt = metric.copy(advancedDetails = "bad")
+        assertEquals(13L, receiptWorkingReps(listOf(imperial, corrupt)))
+        assertEquals(110L, totalActualRestSeconds(listOf(imperial)))
+        assertEquals(1, summarizeCompletedExercises(listOf(imperial, corrupt)).single().workingSets.size)
+        assertEquals(receiptWorkingReps(listOf(metric)), receiptWorkingReps(listOf(imperial)))
+    }
 }

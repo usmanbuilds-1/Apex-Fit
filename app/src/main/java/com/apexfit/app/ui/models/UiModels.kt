@@ -53,7 +53,8 @@ data class UiExerciseSet(
     val restTaken: Int = 0,
     val occurrenceIndex: Int? = null,
     val setNumber: Int? = null,
-    val advancedDetails: String? = null
+    val advancedDetails: String? = null,
+    val weightUnit: String = "kg"
 )
 
 @Immutable
@@ -147,7 +148,8 @@ fun com.apexfit.app.data.ExerciseSet.toUi(): UiExerciseSet = UiExerciseSet(
     restTaken = this.restTaken,
     occurrenceIndex = this.occurrenceIndex,
     setNumber = this.setNumber,
-    advancedDetails = this.advancedDetails
+    advancedDetails = this.advancedDetails,
+    weightUnit = this.weightUnit
 )
 
 fun com.apexfit.app.data.TrainingSession.toUi(): UiTrainingSession = UiTrainingSession(
