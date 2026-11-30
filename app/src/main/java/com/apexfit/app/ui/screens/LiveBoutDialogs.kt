@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 import com.apexfit.app.data.ActiveBoutDraft
 import com.apexfit.app.data.ActiveSet
 import com.apexfit.app.utils.*
@@ -58,10 +60,22 @@ internal fun LiveBoutProgressDialog(draft: ActiveBoutDraft, unit: String, saving
     }
     var reps by remember(draft.payload) { mutableStateOf("") }
     var rest by remember(draft.payload) { mutableStateOf("") }
+    // Deliberately not saveable: after process/activity loss, rest is unknown.
+    var restStart by remember(draft.payload) { mutableStateOf<Long?>(null) }
+    var restNow by remember(draft.payload) { mutableLongStateOf(0L) }
+    var restClockError by remember(draft.payload) { mutableStateOf(false) }
+    LaunchedEffect(restStart) {
+        while (restStart != null) {
+            restNow = SystemClock.elapsedRealtime()
+            delay(200)
+        }
+    }
+    val running = restStart != null
+    val observed = restStart?.let { ContinuationRestClock.elapsedSeconds(it, restNow) }
     var outcome by remember(draft.payload) { mutableStateOf(SetOutcome.UNKNOWN) }
     var confirmDiscard by remember { mutableStateOf(false) }
     val kg = load.toDoubleOrNull()?.let { AdvancedSets.parentKg(it, unit) }
-    val segment = if (kg != null && reps.toIntOrNull() != null && rest.toIntOrNull() != null)
+    val segment = if (!running && kg != null && reps.toIntOrNull() != null && rest.toIntOrNull() != null)
         SetContinuation(kg, reps.toInt(), rest.toInt(), outcome).takeIf { bout.append(it) != null } else null
     AlertDialog(onDismissRequest = {}, title = { Text(if (bout.kind == AdvancedSetKind.DROP) "Drop set in progress" else "Rest-pause in progress") },
         text = {
@@ -74,10 +88,35 @@ internal fun LiveBoutProgressDialog(draft: ActiveBoutDraft, unit: String, saving
                 }
                 HorizontalDivider()
                 if (bout.continuations.size < 10) {
+                    Text("Rest between segments", style = MaterialTheme.typography.titleSmall)
+                    if (running) {
+                        val elapsed = observed
+                        Text(if (elapsed == null) "Rest exceeds supported interval" else
+                            "${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')}",
+                            style = MaterialTheme.typography.headlineMedium)
+                        Button(enabled = !saving, onClick = {
+                            val seconds = restStart?.let { ContinuationRestClock.elapsedSeconds(it, SystemClock.elapsedRealtime()) }
+                            restStart = null
+                            rest = seconds?.toString().orEmpty()
+                            restClockError = seconds == null
+                        }) { Text("Stop rest · start lifting") }
+                    } else {
+                        OutlinedButton(enabled = !saving, onClick = {
+                            rest = ""
+                            restClockError = false
+                            val now = SystemClock.elapsedRealtime()
+                            restNow = now
+                            restStart = now
+                        }) { Text("Start rest timer") }
+                    }
+                    Text("Start after completing a segment and stop before lifting. If interrupted, enter actual rest manually.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (restClockError) Text("Rest could not be measured. Enter actual seconds.",
+                        color = MaterialTheme.colorScheme.error)
                     Text("Record next completed continuation")
                     OutlinedTextField(load, { load = it.take(20) }, label = { Text("Actual load ($unit)") }, enabled = !saving, singleLine = true)
                     OutlinedTextField(reps, { reps = it.take(4) }, label = { Text("Completed reps") }, enabled = !saving, singleLine = true)
-                    OutlinedTextField(rest, { rest = it.take(4) }, label = { Text("Actual preceding rest (seconds)") }, enabled = !saving, singleLine = true)
+                    OutlinedTextField(rest, { rest = it.take(4) }, label = { Text("Actual preceding rest (seconds)") }, enabled = !saving && !running, singleLine = true)
                     LiveOutcomeChoices(outcome, !saving) { outcome = it }
                     Text(if (bout.kind == AdvancedSetKind.DROP) "Use a lower load than the preceding segment." else "Use the same load and record positive rest.")
                     Button(enabled = segment != null && !saving, onClick = { segment?.let(onAppend) }) { Text("Save continuation") }
@@ -87,7 +126,7 @@ internal fun LiveBoutProgressDialog(draft: ActiveBoutDraft, unit: String, saving
                 TextButton(enabled = !saving, onClick = { confirmDiscard = true }) { Text("Discard unfinished bout") }
             }
         }, confirmButton = {
-            TextButton(enabled = !saving, onClick = onFinish) { Text(if (saving) "Saving…" else "Finish bout") }
+            TextButton(enabled = !saving && !running, onClick = onFinish) { Text(if (saving) "Saving…" else "Finish bout") }
         })
     if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },
         title = { Text("Discard recorded segments?") },
