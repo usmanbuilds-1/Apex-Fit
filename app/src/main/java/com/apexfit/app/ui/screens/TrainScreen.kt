@@ -436,7 +436,7 @@ fun WorkoutExecutionSubTab(
     val showRirOverlay by workoutExecutionViewModel.showRirOverlay.collectAsStateWithLifecycle()
     data class BoutCorrection(val sessionId: String, val exerciseKey: String,
         val exerciseName: String, val index: Int, val original: com.apexfit.app.data.ActiveSet)
-    var advancedEditor by remember(liveSession?.sessionId) { mutableStateOf(false) }
+    var advancedEditor by remember(liveSession?.sessionId) { mutableStateOf<BoutCorrection?>(null) }
     var showBoutPicker by remember(liveSession?.sessionId) { mutableStateOf(false) }
     var correction by remember(liveSession?.sessionId) { mutableStateOf<BoutCorrection?>(null) }
     val savedBouts = liveSession?.let { session ->
@@ -451,11 +451,15 @@ fun WorkoutExecutionSubTab(
     val advancedExercise = liveSession?.exercises?.getOrNull(currentIdx)
     val advancedIndex = advancedExercise?.sets?.indexOfFirst { !it.completed && !it.isWarmup } ?: -1
     val advancedSet = advancedExercise?.sets?.getOrNull(advancedIndex)
-    if (advancedEditor && advancedExercise != null && advancedSet != null && !hasGroups) {
-        AdvancedBoutEditor(advancedSet, onDismiss = { advancedEditor = false }, onSave = { weight, reps, details ->
-            if (workoutExecutionViewModel.logAdvancedBout(advancedExercise.executionKey, advancedIndex, weight, reps, details) != null)
-                advancedEditor = false
-        })
+    advancedEditor?.let { target ->
+        key(target.sessionId, target.exerciseKey, target.index) {
+            AdvancedBoutEditor(target.original, saving = savingSet, error = setSaveError,
+                onDismiss = { advancedEditor = null; workoutExecutionViewModel.dismissSetSaveError() },
+                onSave = { weight, reps, details ->
+                    workoutExecutionViewModel.logAdvancedBout(target.exerciseKey, target.index, weight, reps,
+                        details, expectedSessionId = target.sessionId) { advancedEditor = null }
+                })
+        }
     }
     if (showBoutPicker && !hasGroups) {
         AlertDialog(onDismissRequest = { showBoutPicker = false },
@@ -537,8 +541,8 @@ fun WorkoutExecutionSubTab(
         }
     }
 
-    LaunchedEffect(setSaveError, showRirOverlay, correction) {
-        if (setSaveError != null && !showRirOverlay && correction == null) {
+    LaunchedEffect(setSaveError, showRirOverlay, correction, advancedEditor) {
+        if (setSaveError != null && !showRirOverlay && correction == null && advancedEditor == null) {
             snackbarHostState.showSnackbar(setSaveError.orEmpty())
             workoutExecutionViewModel.dismissSetSaveError()
         }
@@ -924,8 +928,14 @@ fun WorkoutExecutionSubTab(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = ApexColors.TextSecondary)
                     }
-                    if (advancedSet != null && !hasGroups && liveSession?.restCheckpoint == null) {
-                        TextButton(enabled = !savingSet && !showRirOverlay, onClick = { advancedEditor = true }) {
+                    val editorSession = liveSession
+                    if (advancedSet != null && advancedExercise != null && editorSession != null &&
+                        !hasGroups && editorSession.restCheckpoint == null) {
+                        TextButton(enabled = !savingSet && !showRirOverlay, onClick = {
+                            workoutExecutionViewModel.dismissSetSaveError()
+                            advancedEditor = BoutCorrection(editorSession.sessionId, advancedExercise.executionKey,
+                                advancedExercise.exerciseName, advancedIndex, advancedSet)
+                        }) {
                             Text("Log drop set / rest-pause / failure")
                         }
                     }

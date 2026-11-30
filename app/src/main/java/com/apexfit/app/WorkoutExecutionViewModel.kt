@@ -362,9 +362,11 @@ class WorkoutExecutionViewModel @Inject constructor(
         advanceAfterCompletion: Boolean = false,
         advanced: com.apexfit.app.utils.AdvancedSetDetails? = null,
         observation: com.apexfit.app.utils.SetObservation? = null,
+        expectedSessionId: String? = null,
         onSaved: () -> Unit = {}
     ): Job? {
         val session = sessionManager.activeSession.value ?: return null
+        if (expectedSessionId != null && session.sessionId != expectedSessionId) return null
         val set = session.exercises.firstOrNull { it.executionKey == exerciseId }?.sets?.getOrNull(setIndex) ?: return null
         if (isCommitting.get() || !_isSavingSet.compareAndSet(false, true)) return null
         _setSaveError.value = null
@@ -617,9 +619,11 @@ class WorkoutExecutionViewModel @Inject constructor(
     }
 
     fun logAdvancedBout(exerciseId: String, setIndex: Int, weight: Double, reps: Int,
-                        details: com.apexfit.app.utils.AdvancedSetDetails): Job? =
+                        details: com.apexfit.app.utils.AdvancedSetDetails,
+                        expectedSessionId: String? = null, onSaved: () -> Unit = {}): Job? =
         persistConfirmedSet(exerciseId, setIndex, weight, reps, 0, completed = true,
-            advanceAfterCompletion = true, advanced = details)
+            advanceAfterCompletion = true, advanced = details, expectedSessionId = expectedSessionId,
+            onSaved = onSaved)
 
     fun correctAdvancedBout(
         expectedSessionId: String, exerciseId: String, setIndex: Int,
