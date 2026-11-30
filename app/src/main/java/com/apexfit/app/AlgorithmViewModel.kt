@@ -182,7 +182,7 @@ class AlgorithmViewModel @Inject constructor(
     )
 
     private val sessionDerived: StateFlow<SessionDerivedResults> = combine(
-        richSessionsFlow, com.apexfit.app.utils.DateTimeUtils.todayDateFlow()
+        repository.trainingExposureFlow, com.apexfit.app.utils.DateTimeUtils.todayDateFlow()
     ) { sessions, date -> sessions to java.time.LocalDate.parse(date) }
         .debounce(300L)
         .map { (sessions, today) ->

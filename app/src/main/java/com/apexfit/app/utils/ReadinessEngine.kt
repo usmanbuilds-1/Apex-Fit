@@ -124,7 +124,7 @@ object FatigueDoseCalculator {
         exerciseName: String,
         bodyWeightKg: Double
     ): Double {
-        val externalLoad = set.weight.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val externalLoad = AdvancedSets.parentKg(set.weight, set.weightUnit) ?: return 0.0
         val fraction = bodyweightLoadFraction(exerciseName)
         return if (fraction != null && bodyWeightKg > 0.0) {
             bodyWeightKg * fraction + externalLoad
@@ -138,7 +138,7 @@ object FatigueDoseCalculator {
         exerciseName: String = "",
         bodyWeightKg: Double = 0.0
     ): Double {
-        if (set.isWarmup || !set.completed) return 0.0
+        if (!TrainingEvidence.isWorkingSet(set)) return 0.0
         val rpe = set.rpe.coerceIn(1, 10)
         val reps = set.reps.coerceAtLeast(0)
         val effectiveLoad = effectiveLoadKg(set, exerciseName, bodyWeightKg)
@@ -190,7 +190,7 @@ object SystemicFatigueCalculator {
         systemicMultiplierOverride: Double? = null,
         bodyWeightKg: Double = 0.0
     ): Double {
-        if (set.isWarmup || !set.completed) return 0.0
+        if (!TrainingEvidence.isWorkingSet(set)) return 0.0
         val effectiveLoad = FatigueDoseCalculator.effectiveLoadKg(set, exerciseName, bodyWeightKg)
         val volumeLoad = effectiveLoad * set.reps.coerceAtLeast(0)
         val mult = FatigueDoseCalculator.fatigueMultiplier(set.rpe.coerceIn(1, 10))
@@ -284,7 +284,7 @@ object ReadinessFinal {
         val today = getCurrentDate()
         val completedLast30 = completedSessions.filter { session ->
             val timestamp = session.completedAt ?: session.startedAt ?: DateTimeUtils.parseDate(session.date)?.time
-            session.completed && session.date <= today &&
+            (session.completed || session.savedPartial) && session.date <= today &&
                 timestamp != null && timestamp <= nowMs && trainingSessionAgeDays(session, nowMs) <= 30.0
         }
 
@@ -295,6 +295,7 @@ object ReadinessFinal {
         val systemicHistory = mutableListOf<SystemicFatigueCalculator.SystemicSnapshot>()
         val systemicPastSessionDoses = ArrayList<Double>(completedLast30.size)
 
+        val seenSetIds = mutableSetOf<Long>()
         for (session in completedLast30) {
             val daysAgo = trainingSessionAgeDays(session, nowMs)
             val sessionDosesByMuscle = mutableMapOf<String, Double>()
@@ -310,8 +311,9 @@ object ReadinessFinal {
                 val secondaryTotalPct = secondaries.sumOf { it.second }
 
                 for (set in exercise.sets) {
-                    if (set.isWarmup || !set.completed || set.reps <= 0 ||
-                        !set.weight.isFinite() || set.weight < 0.0) continue
+                    if (!TrainingEvidence.isWorkingSet(set) ||
+                        (set.setCompletedAt ?: 0L) > nowMs ||
+                        (set.id > 0 && !seenSetIds.add(set.id))) continue
 
                     // 1) Muscle fatigue dose & secondary muscle distributions
                     val dose = FatigueDoseCalculator.doseForSet(
@@ -357,12 +359,16 @@ object ReadinessFinal {
                 }
             }
 
-            for ((muscle, totalDose) in sessionDosesByMuscle) {
-                val list = muscleSessionHistory.getOrPut(muscle) { mutableListOf() }
-                list.add(totalDose)
+            // Partial sessions contribute actual exposure, but do not calibrate the
+            // full-session capacity baseline or imply completion/adherence.
+            if (session.completed) {
+                for ((muscle, totalDose) in sessionDosesByMuscle) {
+                    val list = muscleSessionHistory.getOrPut(muscle) { mutableListOf() }
+                    list.add(totalDose)
+                }
+                if (sessionSystemicDose.isFinite() && sessionSystemicDose > 0.0)
+                    systemicPastSessionDoses.add(sessionSystemicDose)
             }
-            if (sessionSystemicDose.isFinite() && sessionSystemicDose > 0.0)
-                systemicPastSessionDoses.add(sessionSystemicDose)
         }
         val systemicCapacity = if (systemicPastSessionDoses.size < 3) {
             1500.0

@@ -35,7 +35,8 @@ object SessionMapper {
                 durationMinutes = sessionObj.durationMinutes,
                 exercises = exercises,
                 startedAt = sessionObj.startedAt,
-                completedAt = sessionObj.completedAt
+                completedAt = sessionObj.completedAt,
+                savedPartial = !sessionObj.completed && sessionObj.status == "partial"
             )
         }
     }

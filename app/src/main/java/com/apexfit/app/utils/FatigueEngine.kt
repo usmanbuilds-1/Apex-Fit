@@ -12,7 +12,7 @@ object FatigueEngine {
     fun calcFatigueToFitnessRatio(trainingLog: List<TrainingSession>): FatigueResult {
         val today = java.time.LocalDate.parse(getCurrentDate())
         val seenIds = mutableSetOf<Long>()
-        val dailySets = TrainingEvidence.sessions(trainingLog, today.minusDays(27), today)
+        val dailySets = TrainingEvidence.sessions(trainingLog, today.minusDays(27), today, includeSavedPartial = true)
             .groupBy { java.time.LocalDate.parse(it.date) }
             .toSortedMap()
             .mapValues { (_, sessions) ->

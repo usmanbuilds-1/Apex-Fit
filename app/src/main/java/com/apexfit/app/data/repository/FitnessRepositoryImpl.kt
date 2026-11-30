@@ -169,6 +169,16 @@ class FitnessRepositoryImpl @Inject constructor(
             )
     }
 
+    override val trainingExposureFlow: StateFlow<List<RichTrainingSession>> by lazy {
+        combine(todayDateFlow.flatMapLatest { date ->
+            dao.observeTrainingExposure(LocalDate.parse(date).minusDays(89).toString(), date)
+        }, dao.getExerciseAttributionFlow()) { facts, exercises ->
+            SessionMapper.buildRichSessions(facts.map { it.session }, facts.flatMap { it.sets },
+                exercises.associate { it.id to it.secondaryMuscles })
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+            .stateIn(appScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
     override val sessionReadinessFlow: StateFlow<UiSessionReadiness?> by lazy {
         val todayContextFlow = todayExercisesFlow.mapLatest { exercises ->
             val ids = exercises.map { it.exerciseId }.filter { it.isNotBlank() }.distinct()
@@ -179,7 +189,7 @@ class FitnessRepositoryImpl @Inject constructor(
         }
 
         combine(
-            richSessionsFlow,
+            trainingExposureFlow,
             nutritionEntriesFlow,
             todayContextFlow,
             sharedTargetsFlow,

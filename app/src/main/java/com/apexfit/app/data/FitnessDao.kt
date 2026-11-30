@@ -186,6 +186,11 @@ interface FitnessDao {
     """)
     fun observeCalendarSessions(start: String, end: String): Flow<List<TrainingSession>>
 
+    // Atomic saved-work snapshot; partial workouts are exposure, not adherence credit.
+    @Transaction
+    @Query("SELECT * FROM workout_sessions WHERE date BETWEEN :start AND :end AND (completed = 1 OR status = 'partial') ORDER BY date, id")
+    fun observeTrainingExposure(start: String, end: String): Flow<List<SavedWorkoutFacts>>
+
     @Transaction
     @Query("SELECT * FROM workout_programs WHERE isActive = 1 ORDER BY id")
     fun observeCalendarPlans(): Flow<List<CalendarPlanSnapshot>>

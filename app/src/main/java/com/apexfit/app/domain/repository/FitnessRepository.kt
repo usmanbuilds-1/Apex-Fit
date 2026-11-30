@@ -13,6 +13,7 @@ interface FitnessRepository {
     val recent90DaySessionsFlow: StateFlow<List<TrainingSession>>
     val recent90DaySetsFlow: StateFlow<List<ExerciseSet>>
     val richSessionsFlow: StateFlow<List<RichTrainingSession>>
+    val trainingExposureFlow: StateFlow<List<RichTrainingSession>> get() = richSessionsFlow
     val weightEntriesFlow: StateFlow<List<WeightEntry>>
     val nutritionEntriesFlow: StateFlow<List<NutritionEntry>>
     val sessionReadinessFlow: StateFlow<UiSessionReadiness?>
