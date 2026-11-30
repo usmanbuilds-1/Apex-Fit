@@ -448,9 +448,32 @@ fun WorkoutExecutionSubTab(
             }
         }
     }.orEmpty()
+    var showLiveStart by remember(liveSession?.sessionId) { mutableStateOf(false) }
+    val liveDraft = liveSession?.liveBout
+    val liveTarget = liveDraft?.let { draft ->
+        liveSession?.exercises?.firstOrNull { it.executionKey == draft.exerciseKey }
+            ?.sets?.getOrNull(draft.setIndex)
+    }
     val advancedExercise = liveSession?.exercises?.getOrNull(currentIdx)
     val advancedIndex = advancedExercise?.sets?.indexOfFirst { !it.completed && !it.isWarmup } ?: -1
     val advancedSet = advancedExercise?.sets?.getOrNull(advancedIndex)
+    if (showLiveStart && liveDraft == null && advancedSet != null && advancedExercise != null && liveSession != null) {
+        val targetSessionId = liveSession!!.sessionId
+        LiveBoutStartDialog(advancedSet, savingSet, setSaveError,
+            onDismiss = { showLiveStart = false; workoutExecutionViewModel.dismissSetSaveError() },
+            onStart = { initial ->
+                workoutExecutionViewModel.beginLiveBout(targetSessionId, advancedExercise.executionKey, advancedIndex, initial) {
+                    showLiveStart = false
+                }
+            })
+    }
+    if (liveDraft != null && liveTarget != null && liveSession != null) {
+        val id = liveSession!!.sessionId
+        LiveBoutProgressDialog(liveDraft, liveTarget.weightUnit, savingSet, setSaveError,
+            onAppend = { workoutExecutionViewModel.appendLiveBout(id, liveDraft, it) },
+            onFinish = { workoutExecutionViewModel.finishLiveBout(id, liveDraft) },
+            onDiscard = { workoutExecutionViewModel.discardLiveBout(id, liveDraft) })
+    }
     advancedEditor?.let { target ->
         key(target.sessionId, target.exerciseKey, target.index) {
             AdvancedBoutEditor(target.original, saving = savingSet, error = setSaveError,
@@ -541,8 +564,8 @@ fun WorkoutExecutionSubTab(
         }
     }
 
-    LaunchedEffect(setSaveError, showRirOverlay, correction, advancedEditor) {
-        if (setSaveError != null && !showRirOverlay && correction == null && advancedEditor == null) {
+    LaunchedEffect(setSaveError, showRirOverlay, correction, advancedEditor, showLiveStart, liveDraft) {
+        if (setSaveError != null && !showRirOverlay && correction == null && advancedEditor == null && !showLiveStart && liveDraft == null) {
             snackbarHostState.showSnackbar(setSaveError.orEmpty())
             workoutExecutionViewModel.dismissSetSaveError()
         }
@@ -930,7 +953,11 @@ fun WorkoutExecutionSubTab(
                     }
                     val editorSession = liveSession
                     if (advancedSet != null && advancedExercise != null && editorSession != null &&
-                        !hasGroups && editorSession.restCheckpoint == null) {
+                        !hasGroups && editorSession.restCheckpoint == null && liveDraft == null) {
+                        TextButton(enabled = !savingSet && !showRirOverlay, onClick = {
+                            workoutExecutionViewModel.dismissSetSaveError()
+                            showLiveStart = true
+                        }) { Text("Log advanced set live") }
                         TextButton(enabled = !savingSet && !showRirOverlay, onClick = {
                             workoutExecutionViewModel.dismissSetSaveError()
                             advancedEditor = BoutCorrection(editorSession.sessionId, advancedExercise.executionKey,

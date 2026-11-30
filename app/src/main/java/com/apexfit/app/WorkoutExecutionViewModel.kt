@@ -625,6 +625,39 @@ class WorkoutExecutionViewModel @Inject constructor(
             advanceAfterCompletion = true, advanced = details, expectedSessionId = expectedSessionId,
             onSaved = onSaved)
 
+    private fun liveBoutAction(sessionId: String, action: suspend () -> Boolean,
+                               onSaved: () -> Unit = {}): Job? {
+        if (sessionManager.activeSession.value?.sessionId != sessionId ||
+            isCommitting.get() || !_isSavingSet.compareAndSet(false, true)) return null
+        _setSaveError.value = null
+        return viewModelScope.launch {
+            try {
+                check(action())
+                sessionManager.activeSession.value?.takeIf { it.sessionId == sessionId }?.let {
+                    _currentExerciseIdx.value = WorkoutResumeState.cursor(it)
+                }
+                onSaved()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                _setSaveError.value = "Could not save this bout action. Previously recorded work is unchanged."
+            } finally { _isSavingSet.value = false }
+        }
+    }
+
+    internal fun beginLiveBout(sessionId: String, exerciseKey: String, index: Int,
+        initial: com.apexfit.app.utils.LiveAdvancedBout, onSaved: () -> Unit = {}): Job? =
+        liveBoutAction(sessionId, { sessionManager.beginLiveBoutDurably(sessionId, exerciseKey, index, initial) }, onSaved)
+
+    internal fun appendLiveBout(sessionId: String, draft: com.apexfit.app.data.ActiveBoutDraft,
+        segment: com.apexfit.app.utils.SetContinuation): Job? =
+        liveBoutAction(sessionId, { sessionManager.appendLiveBoutDurably(sessionId, draft, segment) })
+
+    internal fun finishLiveBout(sessionId: String, draft: com.apexfit.app.data.ActiveBoutDraft): Job? =
+        liveBoutAction(sessionId, { sessionManager.finishLiveBoutDurably(sessionId, draft) })
+
+    internal fun discardLiveBout(sessionId: String, draft: com.apexfit.app.data.ActiveBoutDraft): Job? =
+        liveBoutAction(sessionId, { sessionManager.discardLiveBoutDurably(sessionId, draft) })
+
     fun correctAdvancedBout(
         expectedSessionId: String, exerciseId: String, setIndex: Int,
         original: com.apexfit.app.data.ActiveSet, weight: Double, reps: Int,
