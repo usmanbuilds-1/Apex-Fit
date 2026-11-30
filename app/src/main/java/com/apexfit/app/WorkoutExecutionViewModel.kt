@@ -19,6 +19,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import com.apexfit.app.utils.WorkoutResumeState
 import com.apexfit.app.utils.CircuitExecution
+import com.apexfit.app.utils.LiveRepPreview
+import com.apexfit.app.utils.StrengthAnalytics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -195,11 +197,26 @@ class WorkoutExecutionViewModel @Inject constructor(
         val freeWeightRepLimit: Boolean = false,
         val hasLoggedSet: Boolean = false,
         val isShowingHistory: Boolean = false,
-        val historicalSets: List<com.apexfit.app.data.LastSetWithDate> = emptyList()
+        val historicalSets: List<com.apexfit.app.data.LastSetWithDate> = emptyList(),
+        val sessionId: String? = null
     )
 
     private val _rirOverlayState = MutableStateFlow(RirOverlayState())
     val rirOverlayState: StateFlow<RirOverlayState> = _rirOverlayState.asStateFlow()
+
+    internal fun observeRecordPreview(request: LiveRepPreview.Request): Flow<LiveRepPreview.Status?> =
+        combine(
+            dao.observeStrengthSets(request.exerciseId, java.time.LocalDate.of(1, 1, 1).toString(),
+                request.date.toString()),
+            dataStore.setLoadConfirmationsFlow
+        ) { rows, confirmations ->
+            LiveRepPreview.evaluate(request,
+                StrengthAnalytics.calculate(rows, request.exerciseId, java.time.LocalDate.of(1, 1, 1), request.date),
+                confirmations)
+        }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { error ->
+            android.util.Log.w("WorkoutExecutionVM", "Record preview unavailable", error)
+            emit(null)
+        }
 
     val showRirOverlay: StateFlow<Boolean> = _rirOverlayState.map { it.isVisible }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -421,7 +438,10 @@ class WorkoutExecutionViewModel @Inject constructor(
         totalSets: Int
     ) {
         if (_isSavingSet.value || isCommitting.get()) return
+        val active = sessionManager.activeSession.value ?: return
+        if (active.exercises.firstOrNull { it.executionKey == exerciseId }?.sets?.getOrNull(setIndex) == null) return
         _rirOverlayState.value = _rirOverlayState.value.copy(
+            sessionId = active.sessionId,
             exerciseId = exerciseId,
             exerciseName = exerciseName,
             muscleGroup = muscleGroup,
@@ -459,7 +479,8 @@ class WorkoutExecutionViewModel @Inject constructor(
     }
 
     private fun observationFor(state: RirOverlayState): com.apexfit.app.utils.SetObservation? {
-        val set = sessionManager.activeSession.value?.exercises?.firstOrNull { it.executionKey == state.exerciseId }
+        val active = sessionManager.activeSession.value?.takeIf { it.sessionId == state.sessionId } ?: return null
+        val set = active.exercises.firstOrNull { it.executionKey == state.exerciseId }
             ?.sets?.getOrNull(state.setIndex) ?: return null
         if (set.isWarmup) return null
         return com.apexfit.app.utils.SetObservation(state.weight.fromDisplayWeightToKg(set.weightUnit), state.reps,
@@ -471,6 +492,7 @@ class WorkoutExecutionViewModel @Inject constructor(
     fun selectRirOption(rir: Int, onSaved: (() -> Unit)? = null): Job? {
         if (_isSavingSet.value || isCommitting.get()) return null
         val current = _rirOverlayState.value
+        if (current.sessionId == null || sessionManager.activeSession.value?.sessionId != current.sessionId) return null
         if (!com.apexfit.app.utils.EffortSelection.isRated(rir)) return null
         val next = current.copy(selectedRir = rir, freeWeightRepLimit = current.freeWeightRepLimit && rir == 0)
         if (!current.hasLoggedSet) {
@@ -493,13 +515,16 @@ class WorkoutExecutionViewModel @Inject constructor(
 
     fun confirmRirSelection() {
         val state = _rirOverlayState.value
-        val exerciseId = sessionManager.activeSession.value?.exercises?.firstOrNull { it.executionKey == state.exerciseId }?.exerciseId ?: return
+        val exerciseId = sessionManager.activeSession.value?.takeIf { it.sessionId == state.sessionId }
+            ?.exercises?.firstOrNull { it.executionKey == state.exerciseId }?.exerciseId ?: return
         if (!com.apexfit.app.utils.EffortSelection.isRated(state.selectedRir)) return
         val rpe = com.apexfit.app.utils.EffortSelection.rpe(state.selectedRir)
 
         viewModelScope.launch {
             val lastSets = dao.getExerciseSetsByExerciseIdAndRPE(exerciseId, rpe, 5)
-            if (_rirOverlayState.value.exerciseId != state.exerciseId || _rirOverlayState.value.setIndex != state.setIndex || !_rirOverlayState.value.isVisible) return@launch
+            if (sessionManager.activeSession.value?.sessionId != state.sessionId ||
+                _rirOverlayState.value.sessionId != state.sessionId || _rirOverlayState.value.exerciseId != state.exerciseId ||
+                _rirOverlayState.value.setIndex != state.setIndex || !_rirOverlayState.value.isVisible) return@launch
             _rirOverlayState.value = _rirOverlayState.value.copy(
                 historicalSets = lastSets,
                 isShowingHistory = true
@@ -515,7 +540,7 @@ class WorkoutExecutionViewModel @Inject constructor(
         onTriggerRestTimer: ((rpe: Int, exerciseName: String, muscleGroup: String, weight: Double, reps: Int, setIndex: Int, totalSets: Int) -> Unit)? = null
     ): Job? {
         val s = _rirOverlayState.value
-        if (s.hasLoggedSet || !s.isVisible) return null
+        if (s.hasLoggedSet || !s.isVisible || s.sessionId == null || sessionManager.activeSession.value?.sessionId != s.sessionId) return null
         val exId = s.exerciseId
         val exName = s.exerciseName
         val muscleGroup = s.muscleGroup

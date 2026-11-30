@@ -67,6 +67,14 @@ data class RepRecordProjection(val events: List<RepRecordEvent>) {
 }
 
 object RepRecords {
+    internal fun comparisonKey(basis: RecordedLoadBasis, setup: String, reps: Int, format: TrainingFormat) =
+        RepRecordKey(basis, LoadConfirmations.normalizedSetup(setup), reps, format)
+
+    internal fun loadGrams(kg: Double?): Long? = kg
+        ?.takeIf { it.isFinite() && it > 0.0 && it <= Long.MAX_VALUE / 1000.0 }
+        ?.let { (it * 1000.0).roundToLong() }
+        ?.takeIf { it > 0 }
+
     /** Replay only current saved facts. Legacy/unconfirmed setups are never promoted. */
     fun calculate(points: List<StrengthSessionPoint>, confirmations: Map<Long, SetLoadConfirmation>): RepRecordProjection {
         data class Candidate(val key: RepRecordKey, val sessionId: String, val date: LocalDate,
@@ -74,11 +82,9 @@ object RepRecords {
         val candidates = points.flatMap { point ->
             point.observations.mapNotNull { observation ->
                 val c = LoadConfirmations.match(observation, confirmations) ?: return@mapNotNull null
-                val kg = observation.loadKg?.takeIf { it.isFinite() && it > 0.0 && it <= Long.MAX_VALUE / 1000.0 }
-                    ?: return@mapNotNull null
                 if (observation.setId <= 0 || observation.reps <= 0) return@mapNotNull null
-                val grams = (kg * 1000.0).roundToLong().takeIf { it > 0 } ?: return@mapNotNull null
-                Candidate(RepRecordKey(c.basis, LoadConfirmations.normalizedSetup(c.setup), observation.reps, point.trainingFormat),
+                val grams = loadGrams(observation.loadKg) ?: return@mapNotNull null
+                Candidate(comparisonKey(c.basis, c.setup, observation.reps, point.trainingFormat),
                     point.sessionId, point.date, observation.setId, grams, observation.completedAt?.takeIf { it > 0 })
             }
         }

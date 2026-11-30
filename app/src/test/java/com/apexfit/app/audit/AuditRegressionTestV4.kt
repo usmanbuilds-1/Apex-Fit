@@ -1225,7 +1225,7 @@ class AuditRegressionTestV4 {
     }
 
     @Test
-    fun committedReceiptRecoversExactPrsAndDatabaseSetsAfterCrashBeforeDraftClear() = runBlocking<Unit> {
+    fun committedReceiptRecoversExactConfirmedRecordsAndDatabaseSetsAfterCrashBeforeDraftClear() = runBlocking<Unit> {
         AppDatabase.setTestDatabase(db)
         try {
             val store = DataStoreManager.getInstance(context)
@@ -1237,11 +1237,24 @@ class AuditRegressionTestV4 {
             manager.startSession(PlanSession(id = 1, planId = 1, label = "Upper", day = "Monday", focus = "Chest"),
                 listOf(exercise), 70.0, 175.0, "kg")
             val id = manager.activeSession.value!!.sessionId
-            assertTrue(manager.updateSetDurably(id, "bench-press", 0, 27.5, 9, 8, 31, true, 2))
+            val observation = com.apexfit.app.utils.SetObservation(27.5, 9, 2,
+                com.apexfit.app.utils.RecordedLoadBasis.TOTAL, "Recovery test rack")
+            assertTrue(manager.updateSetDurably(id, "bench-press", 0, 27.5, 9, 8, 31, true, 2,
+                observation = observation))
             val draftBeforeCommit = store.activeSessionJsonFlow.first()!!
             val original = manager.commitToDatabase(4, isPartial = true)
             assertEquals(id, original.sessionId)
-            assertTrue(original.records.isNotEmpty())
+            assertTrue("Legacy PR cache must not be populated", original.records.isEmpty())
+            val record = requireNotNull(original.verifiedRepRecords).single()
+            assertEquals("bench-press", record.exerciseId)
+            assertEquals(27_500L, record.loadGrams)
+            assertEquals(9, record.reps)
+            assertEquals("TOTAL", record.basis)
+            assertEquals("recovery test rack", record.setup)
+            assertEquals("SEQUENTIAL", record.trainingFormat)
+            assertEquals(original.savedSets.single().id, record.setId)
+            assertEquals(com.apexfit.app.utils.LoadConfirmations.fingerprint(original.savedSets.single()),
+                record.sourceFingerprint)
             assertEquals(1, original.savedSets.size)
             assertEquals(31, original.savedSets.single().restTaken)
             assertEquals(null, store.activeSessionJsonFlow.first())
