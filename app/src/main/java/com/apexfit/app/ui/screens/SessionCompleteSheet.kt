@@ -140,7 +140,11 @@ internal fun SessionCompleteSheet(
                         }
                     }
                 }
-                if (verifiedRecords.isEmpty()) Text("No confirmed rep records for this workout.", color = ApexColors.TextSecondary)
+                if (receipt.verifiedRepRecords == null) {
+                    Text("Record verification was unavailable for this saved workout.", color = ApexColors.TextSecondary)
+                } else if (verifiedRecords.isEmpty()) {
+                    Text("No confirmed rep records for this workout.", color = ApexColors.TextSecondary)
+                }
                 ExerciseReceiptSection(
                     summaries = exerciseSummaries,
                     units = units,

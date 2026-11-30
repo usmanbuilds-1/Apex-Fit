@@ -11,11 +11,12 @@ import com.android.tools.screenshot.PreviewTest
 import com.apexfit.app.data.NutritionTargets
 import com.apexfit.app.data.RichTrainingSession
 import com.apexfit.app.ui.models.UiSessionReadiness
-import com.apexfit.app.ui.models.UiReadinessFactor
 import com.apexfit.app.ui.models.UiWeightEntry
 import com.apexfit.app.ui.theme.ApexFitTheme
 import com.apexfit.app.utils.SessionHeroCategory
-import kotlinx.collections.immutable.persistentListOf
+import com.apexfit.app.ui.models.toUi
+import com.apexfit.app.utils.ReadinessScore
+import com.apexfit.app.utils.MuscleReadinessDetail
 
 @PreviewTest
 @Preview(widthDp = 390, heightDp = 1086, locale = "en-US")
@@ -80,19 +81,13 @@ fun TodayReadinessExplanation() {
     ApexFitTheme {
         Box(Modifier.fillMaxSize()) {
             TodayReadinessExplanationDialog(
-                UiSessionReadiness(
-                    score = 82,
-                    label = "Estimated readiness",
-                    colorHex = "#7192D3",
-                    prediction = "This estimate uses recent training and nutrition logs.",
-                    recommendation = "Consider your energy, sleep, and soreness when choosing today’s effort.",
-                    factors = persistentListOf(
-                        UiReadinessFactor("Systemic training load", "neutral", "Higher estimate"),
-                        UiReadinessFactor("Logged nutrition", "neutral", "Moderate estimate"),
-                        UiReadinessFactor("Chest recovery", "positive", "4 logged exposures")
-                    ),
-                    confidence = "Recent muscle history is available"
-                )
+                ReadinessScore(
+                    overallPercent = 82, label = "Lower estimated load", colorHex = "#7192D3",
+                    recommendation = "Check your energy, soreness and warm-up performance before choosing today's effort.",
+                    muscleDetails = listOf(MuscleReadinessDetail("Chest", 75, 4, "limited")),
+                    systemicReadiness = 76, nutritionScore = null, sleepScore = null,
+                    acrModifier = 1.0, dataConfidence = "limited - some muscles lack history"
+                ).toUi()
             ) {}
         }
     }
@@ -105,6 +100,25 @@ fun TodayReadinessBaselineExplanation() {
     ApexFitTheme {
         Box(Modifier.fillMaxSize()) {
             TodayReadinessExplanationDialog(readiness = null) {}
+        }
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 800, locale = "en-US", fontScale = 1.3f)
+@Composable
+fun TodayAdvancedReadinessUnavailable() {
+    ApexFitTheme {
+        Box(Modifier.fillMaxSize()) {
+            TodayReadinessExplanationDialog(
+                ReadinessScore(overallPercent = 90, label = "Readiness estimate unavailable",
+                    colorHex = "#7192D3",
+                    recommendation = "Recent extended-set workload is not covered by this readiness model. Use soreness, energy and warm-up performance to choose your effort.",
+                    muscleDetails = listOf(MuscleReadinessDetail("Chest", 90, 5, "full")),
+                    systemicReadiness = 90, nutritionScore = null, sleepScore = null,
+                    acrModifier = 1.0, dataConfidence = "limited - advanced workload not modelled",
+                    finalScore = null).toUi()
+            ) {}
         }
     }
 }
@@ -150,8 +164,8 @@ private fun RenderToday(
                     hasActiveSession = inProgress,
                     estimatedWorkoutDuration = if (hasSchedule) 54 else 0,
                     readiness = if (hasSchedule) UiSessionReadiness(
-                    score = 82, label = "Good", colorHex = "#7192D3",
-                        prediction = "The estimate uses logged training and nutrition, with recent history for your trained muscles.",
+                    score = 82, label = "Lower estimated load", colorHex = "#7192D3",
+                        prediction = "A training-history estimate, not a measurement of recovery.",
                         recommendation = "Consider your energy, sleep, and soreness when choosing today’s effort."
                     ) else null,
                     loggedCalories = if (hasSchedule) 2140 else 0,

@@ -820,7 +820,7 @@ internal fun TodayReadinessExplanationDialog(
     TodayExplanationSheet(title = "Readiness estimate", onDismiss = onDismiss) {
         if (readiness == null) {
             Text(
-                "Log training and nutrition to build a readiness estimate. Until then, use how you feel today to guide your effort.",
+                "Log workouts to build your training history. Until then, use how you feel to guide your effort.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = TextMuted
             )
@@ -840,7 +840,7 @@ internal fun TodayReadinessExplanationDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("What influenced it", style = MaterialTheme.typography.titleSmall, color = PrimaryText)
                 Text(
-                    "Recent muscle training, overall training load, and logged nutrition. The model weights and recovery timing are estimates, not calibrated measurements.",
+                    "Recent muscle training and overall training load. Nutrition and sleep are not included in this estimate.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextMuted
                 )

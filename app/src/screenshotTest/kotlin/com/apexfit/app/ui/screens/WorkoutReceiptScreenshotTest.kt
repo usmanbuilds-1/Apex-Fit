@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
 import com.apexfit.app.SessionCommitResult
-import com.apexfit.app.data.PersonalRecord
+import com.apexfit.app.utils.ReceiptRepRecord
+import com.apexfit.app.utils.LoadConfirmations
+import com.apexfit.app.data.ExerciseSet
 import com.apexfit.app.ui.models.UiExerciseSet
 import com.apexfit.app.ui.theme.ApexFitTheme
 
@@ -26,9 +28,15 @@ fun WorkoutReceiptWithAnEarnedRecord() {
         loggedExercise("triceps", "Cable Triceps Extension",
             Triple(20.0, 12, 20), Triple(20.0, 12, 15), Triple(20.0, 10, 0))
     ).flatten()
-    val record = PersonalRecord("press_max", "press", "max_weight", 16.0, "2026-11-16")
-    val receipt = receipt("example", 52, "Upper Body A", sets, listOf(record))
-    ApexFitTheme { SessionCompleteSheet(receipt, sets, "kg", onDismiss = {}) }
+    val identified = sets.mapIndexed { index, set -> set.copy(id = index + 1L, sessionId = "example") }
+    val source = identified[1]
+    // Preview-only saved fact, linked to the exact displayed load and reps.
+    val persisted = ExerciseSet(id = source.id, sessionId = source.sessionId, exerciseId = source.exerciseId,
+        weight = source.weight, reps = source.reps, rpe = source.rpe, isWarmup = false, completed = true)
+    val record = ReceiptRepRecord(source.exerciseId, source.id, LoadConfirmations.fingerprint(persisted),
+        "PER_HAND", "flat bench", source.reps, 16_000L, "SEQUENTIAL", false)
+    val receipt = receipt("example", 52, "Upper Body A", identified, listOf(record))
+    ApexFitTheme { SessionCompleteSheet(receipt, identified, "kg", onDismiss = {}) }
 }
 
 
@@ -107,15 +115,24 @@ private fun receipt(
     durationMinutes: Int,
     sessionType: String,
     sets: List<UiExerciseSet>,
-    records: List<PersonalRecord> = emptyList(),
+    records: List<ReceiptRepRecord>? = emptyList(),
     isPartial: Boolean = false
 ) = SessionCommitResult(
     sessionId = sessionId,
     durationMinutes = durationMinutes,
     totalVolumeTonnes = sets.filter { it.completed && !it.isWarmup }.sumOf { it.weight * it.reps } / 1_000.0,
     setsCompleted = sets.count { it.completed && !it.isWarmup },
-    confirmedPRs = records.map { it.exerciseId }.distinct(),
+    confirmedPRs = emptyList(),
     sessionType = sessionType,
-    records = records,
+    verifiedRepRecords = records,
     isPartial = isPartial
 )
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 800, locale = "en-US", fontScale = 1.3f)
+@Composable
+fun HistoricalWorkoutReceiptWithoutVerification() {
+    val sets = loggedExercise("press", "Dumbbell Chest Press", Triple(16.0, 12, 90))
+    val result = receipt("historical", 15, "Upper Body A", sets, records = null)
+    ApexFitTheme { SessionCompleteSheet(result, sets, "kg", onDismiss = {}) }
+}

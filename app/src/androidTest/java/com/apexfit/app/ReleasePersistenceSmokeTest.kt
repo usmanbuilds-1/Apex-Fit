@@ -68,9 +68,44 @@ class ReleasePersistenceSmokeTest {
         assertEquals(1, receipt.setsCompleted)
         assertEquals("bench-press", receipt.records.single().exerciseId)
         assertEquals(20.0, receipt.records.single().value, 0.0)
+        assertNull("Historical receipts must remain distinguishable from verified empty records", receipt.verifiedRepRecords)
         val serialized = JsonParser.parseString(gson.toJson(receipt)).asJsonObject
         assertEquals("saved", serialized.get("sessionId").asString)
         assertTrue(serialized.getAsJsonArray("records")[0].asJsonObject.has("exerciseId"))
+    }
+
+    @Test fun confirmedRepRecordReceiptSurvivesMinification() {
+        val raw = """
+          {"sessionId":"saved-confirmed","durationMinutes":30,"totalVolumeTonnes":0.2,
+          "setsCompleted":1,"confirmedPRs":[],"sessionType":"Upper","records":[],
+          "isPartial":false,"savedSets":[],
+          "verifiedRepRecords":[{"exerciseId":"bench-press","setId":42,
+          "sourceFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "basis":"TOTAL","setup":"rack a","reps":10,"loadGrams":20000,
+          "trainingFormat":"SEQUENTIAL","chronologyLimited":false}]}
+        """.trimIndent()
+        val gson = Gson()
+        val receipt = gson.fromJson(raw, SessionCommitResult::class.java)
+        val record = requireNotNull(receipt.verifiedRepRecords).single()
+        assertEquals("bench-press", record.exerciseId)
+        assertEquals(42L, record.setId)
+        assertEquals("a".repeat(64), record.sourceFingerprint)
+        assertEquals("TOTAL", record.basis)
+        assertEquals("rack a", record.setup)
+        assertEquals(10, record.reps)
+        assertEquals(20_000L, record.loadGrams)
+        assertEquals(20.0, record.loadKg, 0.0)
+        assertEquals("SEQUENTIAL", record.trainingFormat)
+        assertFalse(record.chronologyLimited)
+        val json = JsonParser.parseString(gson.toJson(receipt)).asJsonObject
+        val written = json.getAsJsonArray("verifiedRepRecords")[0].asJsonObject
+        assertEquals(42L, written.get("setId").asLong)
+        assertEquals("a".repeat(64), written.get("sourceFingerprint").asString)
+        assertEquals(20_000L, written.get("loadGrams").asLong)
+        assertEquals(receipt.verifiedRepRecords,
+            gson.fromJson(gson.toJson(receipt), SessionCommitResult::class.java).verifiedRepRecords)
+        val empty = gson.fromJson(raw.replaceAfter("\"verifiedRepRecords\":", "[]}"), SessionCommitResult::class.java)
+        assertTrue(requireNotNull(empty.verifiedRepRecords).isEmpty())
     }
 
     @Test fun realApplicationInitializationAndRoomWrites() = runBlocking<Unit> {
