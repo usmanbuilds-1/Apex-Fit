@@ -24,14 +24,18 @@ private fun pullSession() = RichTrainingSession(
 @Composable
 fun MuscleVolumeWithTraining() {
     val sessions = listOf(pullSession())
-    ApexFitTheme { MuscleVolumeContent(sessions, LocalDate.parse("2026-11-16"), onBack = {}) }
+    ApexFitTheme {
+        MuscleVolumeContent(sessions, LocalDate.parse("2026-11-16"), onBack = {}, onNavigatePeriod = {})
+    }
 }
 
 @PreviewTest
 @Preview(widthDp = 390, heightDp = 844, locale = "en-US")
 @Composable
 fun MuscleVolumeWithNoTraining() {
-    ApexFitTheme { MuscleVolumeContent(emptyList(), LocalDate.parse("2026-11-16"), onBack = {}) }
+    ApexFitTheme {
+        MuscleVolumeContent(emptyList(), LocalDate.parse("2026-11-16"), onBack = {}, onNavigatePeriod = {})
+    }
 }
 
 
@@ -42,7 +46,7 @@ fun MuscleVolumeMonthWithTraining() {
     ApexFitTheme {
         MuscleVolumeContent(
             listOf(pullSession()), LocalDate.parse("2026-11-16"), onBack = {},
-            initialPeriod = MuscleVolumePeriod.MONTH
+            initialPeriod = MuscleVolumePeriod.MONTH, onNavigatePeriod = {}
         )
     }
 }
@@ -54,7 +58,7 @@ fun MuscleVolumeSelectedMuscle() {
     ApexFitTheme {
         MuscleVolumeContent(
             listOf(pullSession()), LocalDate.parse("2026-11-16"), onBack = {},
-            initialSelectedMuscle = "back"
+            initialSelectedMuscle = "back", onNavigatePeriod = {}
         )
     }
 }
@@ -88,7 +92,19 @@ fun MuscleVolumeHeatmapMixedBandsSmallScreen() {
         ExerciseLog("row", "Row", "Back", List(5) { ExerciseSet(weight = 20.0, reps = 8) }),
         ExerciseLog("curl", "Curl", "Biceps", List(2) { ExerciseSet(weight = 5.0, reps = 10) })
     ))
-    ApexFitTheme { MuscleVolumeContent(listOf(session), LocalDate.parse("2026-11-16"), onBack = {}) }
+    ApexFitTheme {
+        MuscleVolumeContent(listOf(session), LocalDate.parse("2026-11-16"), onBack = {}, onNavigatePeriod = {})
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 800, fontScale = 1.3f, locale = "en-US")
+@Composable
+fun MuscleVolumeWithLargerText() {
+    ApexFitTheme {
+        MuscleVolumeContent(listOf(pullSession()), LocalDate.parse("2026-11-16"),
+            onBack = {}, onNavigatePeriod = {})
+    }
 }
 
 

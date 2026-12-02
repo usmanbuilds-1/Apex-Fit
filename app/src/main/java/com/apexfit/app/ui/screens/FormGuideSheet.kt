@@ -81,14 +81,10 @@ internal fun FormGuideScreenContent(
         HorizontalDivider(color = ApexColors.BorderSubtle)
         FormGuideSection("Muscles", content.muscleNote)
         mediaContent()
-        val maxWeightRecord = content.personalRecords
-            .filter { it.type == "max_weight" }
-            .maxByOrNull { it.value }
-        if (maxWeightRecord != null || content.recentHistory.isNotEmpty()) {
+        if (content.recentHistory.isNotEmpty()) {
             HorizontalDivider(color = ApexColors.BorderSubtle)
             Text("Recent performance", color = ApexColors.TextPrimary,
                 style = MaterialTheme.typography.titleLarge)
-            maxWeightRecord?.let { FormGuidePersonalRecord(it, preferredUnits) }
             content.recentHistory.groupBy { it.sessionId }.values.take(3).forEach { sessionSets ->
                 FormGuideHistoryEntry(sessionSets, preferredUnits)
             }

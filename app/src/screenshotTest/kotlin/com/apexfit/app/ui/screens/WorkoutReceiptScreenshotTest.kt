@@ -7,6 +7,7 @@ import com.apexfit.app.SessionCommitResult
 import com.apexfit.app.data.PersonalRecord
 import com.apexfit.app.ui.models.UiExerciseSet
 import com.apexfit.app.ui.theme.ApexFitTheme
+import com.apexfit.app.utils.ReceiptRepRecord
 
 @PreviewTest
 @Preview(widthDp = 390, heightDp = 884, locale = "en-US")
@@ -26,8 +27,19 @@ fun WorkoutReceiptWithAnEarnedRecord() {
         loggedExercise("triceps", "Cable Triceps Extension",
             Triple(20.0, 12, 20), Triple(20.0, 12, 15), Triple(20.0, 10, 0))
     ).flatten()
-    val record = PersonalRecord("press_max", "press", "max_weight", 16.0, "2026-11-16")
-    val receipt = receipt("example", 52, "Upper Body A", sets, listOf(record))
+    val record = ReceiptRepRecord(
+        exerciseId = "press",
+        setId = 1L,
+        sourceFingerprint = "0".repeat(64),
+        basis = "TOTAL",
+        setup = "Dumbbell pair",
+        reps = 12,
+        loadGrams = 16_000L,
+        trainingFormat = "SEQUENTIAL",
+        chronologyLimited = false
+    )
+    val receipt = receipt("example", 52, "Upper Body A", sets)
+        .copy(verifiedRepRecords = listOf(record))
     ApexFitTheme { SessionCompleteSheet(receipt, sets, "kg", onDismiss = {}) }
 }
 

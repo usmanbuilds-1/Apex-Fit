@@ -514,12 +514,9 @@ private fun TodayWorkoutCard(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        val readinessLabel = if (readiness.label.contains("estimate", ignoreCase = true)) {
-                            readiness.label
-                        } else {
-                            "${readiness.label} estimate"
+                        if (!readiness.label.contains("estimate", ignoreCase = true)) {
+                            Text("estimate", color = TextMuted, fontSize = 13.sp)
                         }
-                        Text(readinessLabel, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

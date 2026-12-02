@@ -225,7 +225,7 @@ The primary metric is **completed direct working sets**:
 - bodyweight work counts even when external load is zero.
 
 Presentation:
-- offer **Week / Month** time ranges using exact calendar windows;
+- offer **Week / Month / Year** time ranges using exact calendar windows;
 - default to a calm front/back anatomy view using the original APEX anatomy asset;
 - anatomy intensity represents **direct set count only**;
 - use a small number of discrete Night Ledger intensity steps, not neon/thermal rainbow gradients;

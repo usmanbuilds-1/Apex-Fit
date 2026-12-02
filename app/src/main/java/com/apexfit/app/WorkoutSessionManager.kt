@@ -879,31 +879,15 @@ class WorkoutSessionManager(
      * for this exercise. Call this before the user taps complete on a set
      * to show the PR badge in the UI.
      */
+    // A draft is not a saved, source-linked record. Keep this compatibility
+    // surface empty until a canonical preview can account for the saved-history
+    // comparison key, confirmed setup, chronology and the current draft.
+    @Suppress("UNUSED_PARAMETER")
     suspend fun checkPRPreview(exerciseId: String, weight: Double, reps: Int,
                                expectedSessionId: String? = _activeSession.value?.sessionId) {
-        val session = _activeSession.value?.takeIf { it.sessionId == expectedSessionId } ?: return
-        val catalogId = session.exercises.firstOrNull { it.executionKey == exerciseId }?.exerciseId ?: return
-        val prs = try {
-            repository.getPRsForExercise(catalogId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            android.util.Log.e("ApexFit", "checkPRPreview DB read failed", e)
-            return
-        }
-        val currentMaxWeight = prs.firstOrNull { it.type == "max_weight" }?.value ?: 0.0
-        val currentEstimated1RM = prs.firstOrNull { it.type == "estimated_1rm" }?.value ?: 0.0
-        val newEstimated1RM = weight * (1.0 + reps / 30.0)
-
         synchronized(stateLock) {
             if (_activeSession.value?.sessionId != expectedSessionId) return
-            val warnings = _pendingPRWarnings.value.toMutableMap()
-            if (weight > currentMaxWeight || newEstimated1RM > currentEstimated1RM) {
-                warnings[exerciseId] = weight
-            } else {
-                warnings.remove(exerciseId)
-            }
-            _pendingPRWarnings.value = warnings
+            _pendingPRWarnings.value = emptyMap()
         }
     }
 
@@ -1024,9 +1008,9 @@ class WorkoutSessionManager(
         val db = AppDatabase.getDatabase(appContext)
         val receipt = db.withTransaction {
             check(dao.getTrainingSessionById(sessionId) == null) { "Workout already saved; see workout history." }
-            val advancedIds = allSets.filter { it.advancedDetails != null }.map { it.exerciseId }.toSet()
-            val earned = evaluatePRs(allSets.filterNot { it.exerciseId in advancedIds }, trainingSession.date)
-            // Preserve the legacy cache for existing consumers; it is not evidence for the receipt.
+            // The legacy exerciseId/type cache has no comparable setup or source-set identity.
+            // Keep existing rows as an archive; do not create unsupported new achievements.
+            val earned = emptyList<PersonalRecord>()
             repository.insertSessionWithPRsAtomic(trainingSession, allSets, earned)
             val attributed = com.apexfit.app.utils.ReservedWorkoutExecution.attributeSavedWorkout(db, finalSession, trainingSession, completedAt)
             val saved = dao.getSetsForSession(sessionId)
@@ -1093,38 +1077,6 @@ class WorkoutSessionManager(
     // ─────────────────────────────────────────────────────────────
     // PR EVALUATION — runs after commit
     // ─────────────────────────────────────────────────────────────
-
-    private suspend fun evaluatePRs(sets: List<ExerciseSet>, workoutDate: String): List<PersonalRecord> {
-        val newPRs = mutableListOf<PersonalRecord>()
-        sets.filter { !it.isWarmup && it.completed }
-            .groupBy { it.exerciseId }
-            .forEach { (exerciseId, exerciseSets) ->
-
-                val maxWeight = exerciseSets.maxOfOrNull { it.weight } ?: return@forEach
-                val totalVolume = exerciseSets.sumOf { it.weight * it.reps }
-                val maxEstimated1RM = exerciseSets.maxOfOrNull {
-                    it.weight * (1.0 + it.reps / 30.0)
-                } ?: return@forEach
-
-                val existing = repository.getPRsForExercise(exerciseId)
-                val today = workoutDate
-
-                val prevWeight = existing.firstOrNull { it.type == "max_weight" }?.value ?: 0.0
-                val prevVolume = existing.firstOrNull { it.type == "volume" }?.value ?: 0.0
-                val prev1RM = existing.firstOrNull { it.type == "estimated_1rm" }?.value ?: 0.0
-
-                if (maxWeight > prevWeight) {
-                    newPRs.add(PersonalRecord("${exerciseId}_max_weight", exerciseId, "max_weight", maxWeight, today))
-                }
-                if (totalVolume > prevVolume) {
-                    newPRs.add(PersonalRecord("${exerciseId}_volume", exerciseId, "volume", totalVolume, today))
-                }
-                if (maxEstimated1RM > prev1RM) {
-                    newPRs.add(PersonalRecord("${exerciseId}_estimated_1rm", exerciseId, "estimated_1rm", maxEstimated1RM, today))
-                }
-            }
-        return newPRs
-    }
 
     private fun exerciseNameToSlug(name: String): String {
         return com.apexfit.app.utils.exerciseNameToSlug(name)

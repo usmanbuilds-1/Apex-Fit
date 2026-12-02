@@ -363,10 +363,7 @@ class WorkoutExecutionViewModel @Inject constructor(
                 }
                 if (completed) {
                     lastCompletedSetPointer = Pair(exerciseId, setIndex)
-                    // Use the logged set's units, not a possibly changed preference.
-                    val weightKg = weight.fromDisplayWeightToKg(set.weightUnit)
-                    if (advanced == null && set.advancedDetails == null)
-                        viewModelScope.launch { sessionManager.checkPRPreview(exerciseId, weightKg, reps, session.sessionId) }
+                    // Confirmed record events are evaluated against saved facts at workout commit.
                 }
                 try {
                     onSaved()

@@ -6,11 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -18,7 +22,7 @@ import com.apexfit.app.HomeViewModel
 import com.apexfit.app.data.RichTrainingSession
 import com.apexfit.app.ui.components.ApexAnatomy
 import com.apexfit.app.ui.components.showsOnBackOnly
-import com.apexfit.app.ui.components.ApexSegmentedControl
+import com.apexfit.app.ui.theme.ApexIcons
 import com.apexfit.app.ui.theme.ApexColors
 import com.apexfit.app.utils.MuscleVolumeDay
 import com.apexfit.app.utils.MuscleVolumeRow
@@ -150,9 +154,14 @@ internal fun MuscleVolumeContent(
     }
     val rows = precomputedRows ?: previewReport?.rows.orEmpty()
     val comparison = precomputedComparison ?: previewReport?.comparison
+    val comparablePeriods = comparison?.takeIf {
+        it.windows.current != null && it.windows.previous != null
+    }
     val showBack = preferredBack ?: (rows.firstOrNull { it.directSets > 0 }?.muscle?.let(::showsOnBackOnly) == true)
     val chosen = rows.find { it.muscle == selected }
     val directCounts = remember(rows) { MuscleVolumeSummary.directCounts(rows) }
+    val hasDirectWork = rows.any { it.directSets > 0 }
+    val totalDirectSets = rows.sumOf { it.directSets }
     val dateFormat = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
     val currentWeek = MuscleTargetHistory.week(today)
     val isCurrentWeek = period == MuscleVolumePeriod.WEEK && window.start == currentWeek
@@ -216,37 +225,57 @@ internal fun MuscleVolumeContent(
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
         item {
-            TextButton(onClick = { if (selected == null) onBack() else selected = null }) {
-                Text(if (selected == null) "Back to Progress" else "Back to Volume")
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(onClick = { if (selected == null) onBack() else selected = null }) {
+                    Icon(
+                        painter = painterResource(ApexIcons.ArrowLeft),
+                        contentDescription = if (selected == null) "Back to Progress" else "Back to Muscle volume",
+                        tint = ApexColors.TextSecondary
+                    )
+                }
+                Text(
+                    if (selected == null) "Progress" else "Muscle volume",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ApexColors.TextSecondary
+                )
             }
             Text(selected?.let(::muscleName) ?: "Muscle volume", style = MaterialTheme.typography.headlineMedium)
             Text("Completed direct working sets", color = ApexColors.TextSecondary,
                 modifier = Modifier.padding(vertical = 8.dp))
-            ApexSegmentedControl(
-                labels = listOf("Week", "Month", "Year"), selectedIndex = period.ordinal,
-                onSelect = {
-                    periodIndex = it
-                    onPeriodSelected?.invoke(MuscleVolumePeriod.entries[it])
-                    preferredBack = null
-                }
-            )
+            MuscleVolumePeriodTabs(period.ordinal) {
+                periodIndex = it
+                onPeriodSelected?.invoke(MuscleVolumePeriod.entries[it])
+                preferredBack = null
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                if (onNavigatePeriod != null) TextButton(onClick = { onNavigatePeriod(-1) }) { Text("Previous") }
-                Text("${window.start.format(dateFormat)} – ${end.format(dateFormat)}",
+                IconButton(
+                    onClick = { onNavigatePeriod?.invoke(-1) },
+                    enabled = onNavigatePeriod != null
+                ) {
+                    Icon(painterResource(ApexIcons.ArrowLeft), "Previous period", tint = ApexColors.TextSecondary)
+                }
+                Text(
+                    periodWindowLabel(window.start, end),
                     modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-                    color = ApexColors.TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall)
-                if (onNavigatePeriod != null) TextButton(onClick = { onNavigatePeriod(1) },
-                    enabled = window.endInclusive < today) { Text("Next") }
+                    color = ApexColors.TextSecondary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                IconButton(
+                    onClick = { onNavigatePeriod?.invoke(1) },
+                    enabled = onNavigatePeriod != null && window.endInclusive < today
+                ) {
+                    Icon(painterResource(ApexIcons.ArrowRight), "Next period", tint = ApexColors.TextSecondary)
+                }
             }
         }
-        if (!loadError && comparison != null) {
-            item {
-                VolumeComparisonHeader(comparison, selected, dateFormat)
-            }
-        }
-        if (!loadError && (sessions != null || precomputedRows != null) && period == MuscleVolumePeriod.WEEK) {
+        if (!loadError && (sessions != null || precomputedRows != null) &&
+            period == MuscleVolumePeriod.WEEK && selected != null) {
             val muscle = selected
             if (targetLoadError) item {
                 Text("Muscle targets couldn't load.", color = ApexColors.TextSecondary)
@@ -266,9 +295,6 @@ internal fun MuscleVolumeContent(
                         targetError = null
                     }) { Text("Edit next week's target") }
                 }
-            } else if (muscle == null) item {
-                Text("Select a muscle to view or edit its weekly direct-set target.",
-                    color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
             }
         }
         when {
@@ -287,6 +313,9 @@ internal fun MuscleVolumeContent(
                     Text("${chosen?.directSets ?: 0} direct sets · ${chosen?.secondarySets ?: 0} indirect sets",
                         color = ApexColors.TextSecondary, modifier = Modifier.padding(bottom = 12.dp))
                 }
+                if (!loadError && comparablePeriods != null) {
+                    item { VolumeComparisonHeader(comparablePeriods, selected, dateFormat) }
+                }
                 if (chosen == null) item { Text("No logged sets for this muscle in this period.") }
                 else {
                     item {
@@ -296,12 +325,6 @@ internal fun MuscleVolumeContent(
                         Text("Average gap: ${gapLabel(chosen.directMeanGapDays)} direct · ${gapLabel(chosen.exposureMeanGapDays)} all",
                             color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                         Text("Exposure includes direct or indirect work on distinct dates. Gaps need at least two dates and do not measure recovery.",
-                            color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(bottom = 16.dp))
-                        Text("Fractional set estimate", style = MaterialTheme.typography.titleMedium)
-                        Text(String.format(Locale.getDefault(), "%.1f", chosen.fractionalSets),
-                            style = MaterialTheme.typography.headlineMedium, color = ApexColors.Primary)
-                        Text("Direct + half of indirect sets. A research-based volume proxy, not measured muscle growth.",
                             color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(bottom = 16.dp))
                         Text(if (period == MuscleVolumePeriod.YEAR) "Sets by logged month" else "Sets by logged date",
@@ -350,37 +373,61 @@ internal fun MuscleVolumeContent(
                 }
             }
             else -> {
+                val listedMuscles = (rows.filter { it.directSets > 0 }.map { it.muscle } +
+                    comparison?.previousRows.orEmpty().filter { it.directSets > 0 }.map { it.muscle }).distinct()
                 item {
-                    if (rows.isEmpty()) Text("No completed working sets logged in this period.",
-                        color = ApexColors.TextSecondary)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (showBack) "Back" else "Front", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { preferredBack = !showBack }) {
-                            Text(if (showBack) "Show front" else "Show back")
+                    if (!hasDirectWork) {
+                        if (listedMuscles.isEmpty()) {
+                            Box(
+                                Modifier.fillMaxWidth().height(420.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("No direct sets in this period", style = MaterialTheme.typography.titleMedium)
+                                    Text("Complete working sets to see direct-set volume by muscle here.",
+                                        color = ApexColors.TextSecondary)
+                                }
+                            }
+                        } else {
+                            Text("No completed direct sets in this period. Previous-period muscles are listed below.",
+                                color = ApexColors.TextSecondary, modifier = Modifier.padding(vertical = 16.dp))
                         }
-                    }
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        ApexAnatomy(showBack, Modifier.widthIn(max = 320.dp).fillMaxWidth(), directSets = directCounts,
-                            showVolume = true, onMuscleSelected = { selected = it })
-                    }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly) {
-                        com.apexfit.app.utils.DirectSetBand.entries.forEach { band ->
-                            Row(verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(12.dp).background(com.apexfit.app.ui.components.directSetBandColor(band)))
-                                Text(band.label, style = MaterialTheme.typography.labelSmall)
+                        if (listedMuscles.isNotEmpty()) {
+                            Text("Muscles with previous work", style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (showBack) "Back" else "Front", style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { preferredBack = !showBack }) {
+                                Text(if (showBack) "Show front" else "Show back")
                             }
                         }
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            ApexAnatomy(showBack, Modifier.widthIn(max = 320.dp).fillMaxWidth(), directSets = directCounts,
+                                showVolume = true, onMuscleSelected = { selected = it })
+                        }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly) {
+                            com.apexfit.app.utils.DirectSetBand.entries.forEach { band ->
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.size(12.dp).background(com.apexfit.app.ui.components.directSetBandColor(band)))
+                                    Text(band.label, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        Text("Colors show logged direct sets for the selected period, including saved work in partial workouts. Zero means no direct sets logged; not inactivity or recovery.",
+                            color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Muscles", style = MaterialTheme.typography.titleMedium)
+                            Text("$totalDirectSets direct sets", color = ApexColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    Text("Colors show logged direct sets for the selected period, including saved work in partial workouts. Zero means no direct sets logged; not inactivity or recovery.",
-                        color = ApexColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    Text("Muscles by direct set count", style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(vertical = 12.dp))
                 }
-                val listedMuscles = (rows.map { it.muscle } +
-                    comparison?.previousRows.orEmpty().map { it.muscle } + directCounts.keys).distinct()
                 items(listedMuscles, key = { it }) { muscle ->
                     val row = rows.firstOrNull { it.muscle == muscle }
                     val direct = row?.directSets ?: 0
@@ -412,6 +459,40 @@ internal fun MuscleVolumeContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MuscleVolumePeriodTabs(selectedIndex: Int, onSelect: (Int) -> Unit) {
+    val labels = listOf("Week", "Month", "Year")
+    Row(Modifier.fillMaxWidth().selectableGroup()) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Column(
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(index) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                Text(label, color = if (selected) ApexColors.Primary else ApexColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                Box(Modifier.width(48.dp).height(2.dp)
+                    .background(if (selected) ApexColors.Primary else Color.Transparent))
+            }
+        }
+    }
+}
+
+private fun periodWindowLabel(start: LocalDate, end: LocalDate): String {
+    val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+    val dayYear = DateTimeFormatter.ofPattern("d, yyyy", Locale.getDefault())
+    val monthDayYear = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+    return when {
+        start == end -> start.format(monthDayYear)
+        start.year == end.year && start.month == end.month -> "${start.format(monthDay)}–${end.format(dayYear)}"
+        start.year == end.year -> "${start.format(monthDay)}–${end.format(monthDayYear)}"
+        else -> "${start.format(monthDayYear)}–${end.format(monthDayYear)}"
     }
 }
 

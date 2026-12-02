@@ -36,12 +36,15 @@ internal fun PersonalRecordsContent(
             IconButton(onClick = onBack) {
                 Icon(painterResource(ApexIcons.ArrowLeft), contentDescription = "Back", tint = PrimaryText)
             }
-            Text("Personal records", color = PrimaryText, style = MaterialTheme.typography.headlineSmall,
+            Text("Legacy record archive", color = PrimaryText, style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.padding(top = 10.dp))
         }
+        Text("Historical estimates saved by the previous calculation system. Equipment setup and load convention were not verified. For confirmed records, use Strength.",
+            color = SecondaryText, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(vertical = 8.dp))
         if (records.isEmpty()) {
             Text(
-                "Complete a workout to start building records.",
+                "No legacy records saved.",
                 color = SecondaryText,
                 modifier = Modifier.padding(16.dp)
             )

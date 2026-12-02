@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -58,7 +59,8 @@ internal fun SessionCompleteSheet(
     val numberFormat = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 } }
     BackHandler(enabled = showDetails && !preview) { showDetails = false }
     Column(Modifier.fillMaxSize().background(ApexColors.Canvas).safeDrawingPadding().padding(20.dp)) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        Column(Modifier.weight(1f).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).clipToBounds().padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             val title = if (showDetails) "Workout details" else if (receipt.isPartial) "Workout saved" else receipt.sessionType.takeIf { it.isNotBlank() }
                 ?.let { "$it complete" } ?: "Workout complete"
