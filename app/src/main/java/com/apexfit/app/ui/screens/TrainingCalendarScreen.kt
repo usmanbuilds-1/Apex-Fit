@@ -316,12 +316,14 @@ internal fun TrainingCalendarContent(
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
-                        Text("${data.completedDays} completed days", style = MaterialTheme.typography.titleMedium)
+                        val completedDayUnit = if (data.completedDays == 1) "day" else "days"
+                        Text("${data.completedDays} completed $completedDayUnit", style = MaterialTheme.typography.titleMedium)
                         Text("${data.completedSessions} completed workouts", color = ApexColors.TextSecondary,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("${data.partialOnlyDays} partial-only days", style = MaterialTheme.typography.titleMedium)
+                        val partialDayUnit = if (data.partialOnlyDays == 1) "day" else "days"
+                        Text("${data.partialOnlyDays} partial-only $partialDayUnit", style = MaterialTheme.typography.titleMedium)
                         Text("${data.partialSessions} partial workouts", color = ApexColors.TextSecondary,
                             style = MaterialTheme.typography.bodySmall)
                     }

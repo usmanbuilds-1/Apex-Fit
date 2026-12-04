@@ -51,6 +51,9 @@ fun SettingsScreen(
     workoutExecutionViewModel: WorkoutExecutionViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit = {}
 ) {
+    // TODO(settings/data owner): Persisted workout reminders and a user-facing protein-target
+    // contract are required to match the approved Stitch screen. Keep placeholder controls out
+    // until their real state, save behavior, and permission/target rules are defined.
     val fitnessViewModel = viewModel
     val username by fitnessViewModel.username.collectAsStateWithLifecycle()
     val goal by fitnessViewModel.goal.collectAsStateWithLifecycle()

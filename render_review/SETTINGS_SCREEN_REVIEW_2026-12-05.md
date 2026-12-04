@@ -26,8 +26,14 @@ Applied ZeroAI's app-screen workflow: identify the screen's question and real da
 - No Settings preference currently stores or exposes a workout-reminder toggle. `UiNutritionEntry` and `SettingsScreen` also expose no protein-target setting; the target is calculated elsewhere. Height remains centimetres and there is no distance-unit setting.
 - The visual difference is not only spacing: copying the Stitch controls as-is would create inert or invented settings. The current mixed immediate/staged save behavior also conflicts with the ZeroAI settings rule to use one save model per view.
 
+## Required future work (deferred, not optional)
+
+- Add a persisted workout-reminder preference after the data owner defines its storage contract, scheduling behavior, and Android notification-permission handling.
+- Add a user-facing protein-target setting after the data owner defines whether it is editable or computed, its units and limits, and how manual values interact with recalculation.
+- Both controls are required before Settings can fully match the approved Stitch screen or be marked complete. Until the contracts exist, omit these rows rather than displaying pretend controls.
+
 ## Decision before Android implementation
 
-No Settings product code has been changed in this review. Before implementation, render the actual production route and approve a version that uses only the supported fields/actions. Keep the existing Privacy Policy, JSON export warning, Terms, local-data deletion confirmation, and profile data intact. Do not add a fake notification switch or editable protein target without an owner-reviewed data contract.
+No Settings behavior or layout has been changed in this review. Before implementation, render the actual production route and approve a version that uses only the supported fields/actions. Keep the existing Privacy Policy, JSON export warning, Terms, local-data deletion confirmation, and profile data intact. Do not add a fake notification switch or editable protein target without an owner-reviewed data contract.
 
 Recommended interaction decision for review: keep one explicit Save/Cancel model and stage weekly-session and unit edits with the other profile fields. This would remove the current mixed-save surprise while continuing to call the existing save/update functions. Confirm this timing before changing the Settings flow.
