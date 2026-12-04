@@ -1,12 +1,19 @@
 package com.apexfit.app.ui.screens
 
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.Modifier
 import com.android.tools.screenshot.PreviewTest
 import com.apexfit.app.data.ExerciseLog
 import com.apexfit.app.data.ExerciseSet
 import com.apexfit.app.data.RichTrainingSession
 import com.apexfit.app.ui.theme.ApexFitTheme
+import com.apexfit.app.ui.theme.ApexColors
 import com.apexfit.app.utils.MuscleVolumePeriod
 import java.time.LocalDate
 
@@ -174,5 +181,36 @@ fun MuscleVolumeWeeklyZeroTarget() {
         MuscleVolumeContent(emptyList(), today, onBack = {}, initialSelectedMuscle = "chest",
             targets = listOf(com.apexfit.app.utils.MuscleTargetRevision("chest", today, 0)),
             onScheduleTarget = { _, _, _ -> })
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = 390, heightDp = 844, locale = "en-US")
+@Composable
+fun MuscleVolumeRankedListScrolledAboveBottomNav() {
+    val today = LocalDate.parse("2026-11-16")
+    val muscles = listOf(
+        "Chest", "Back", "Shoulders", "Biceps", "Triceps", "Quads", "Hamstrings", "Glutes",
+        "Calves", "Core", "Forearms", "Lower Back", "Neck", "Trapezius", "Hip Abductors",
+        "Hip Adductors", "Rotator Cuff", "Serratus Anterior", "Tibialis Anterior"
+    )
+    val session = RichTrainingSession(
+        today.toString(), "Mixed training", true,
+        exercises = muscles.mapIndexed { index, muscle ->
+            ExerciseLog("exercise-$index", "${muscle} exercise", muscle,
+                List(2) { ExerciseSet(weight = 10.0, reps = 10) })
+        }
+    )
+    val scrollState = rememberLazyListState(initialFirstVisibleItemIndex = 16)
+    ApexFitTheme {
+        Column(Modifier.fillMaxSize().background(ApexColors.Canvas)) {
+            Box(Modifier.weight(1f)) {
+                MuscleVolumeContent(
+                    sessions = listOf(session), today = today, onBack = {}, onNavigatePeriod = {},
+                    scrollState = scrollState
+                )
+            }
+            BottomNavBar(activeTab = 3, onTabSelected = {})
+        }
     }
 }

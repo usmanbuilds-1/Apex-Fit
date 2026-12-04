@@ -41,11 +41,12 @@ The first corrected render improved the reference match, but review found four r
 ## Final critique and verification
 
 - Re-rendered 13 Compose previews, including Week, Month, Year, direct-work and no-direct-work states, selected-muscle detail, matched and zero-baseline comparisons, weekly targets, loading, load error, 320dp width, and font scale 1.3.
-- Visually inspected all 13 generated images in `app/src/screenshotTestDebug/reference/com/apexfit/app/ui/screens/MuscleVolumeScreenshotTestKt/` against the approved Stitch reference and `DESIGN.md`.
-- The selected period's direct-set total and ranked rows remain visible; the anatomy stays at its existing 320dp maximum width for tapability. Empty data no longer presents a zero-filled anatomy or canonical zero rows.
+- Added and visually inspected `MuscleVolumeRankedListScrolledAboveBottomNav` at 390×844 with the production four-tab `BottomNavBar` pinned below the scroll area. The initial viewport intentionally prioritizes the heatmap and reaches the `Muscles` heading; after scrolling, the final ranked rows remain fully visible above navigation.
+- Visually inspected the generated images in `app/src/screenshotTestDebug/reference/com/apexfit/app/ui/screens/MuscleVolumeScreenshotTestKt/` against the approved Stitch reference and `DESIGN.md`.
+- The anatomy stays at its existing 320dp maximum width for tapability. Empty data no longer presents a zero-filled anatomy or canonical zero rows.
 - The comparison stays in the drill-down and shows only when both equivalent periods exist. Year remains available alongside Week and Month.
-- `:app:updateDebugScreenshotTest --tests '*MuscleVolumeScreenshotTestKt.*'`: **BUILD SUCCESSFUL**; Kotlin and screenshot sources compiled.
-- `:app:validateDebugScreenshotTest --tests '*MuscleVolumeScreenshotTestKt.*'`: **BUILD SUCCESSFUL**; screenshot references match the final renders.
+- `:app:updateDebugScreenshotTest --tests '*MuscleVolumeScreenshotTestKt.MuscleVolumeRankedListScrolledAboveBottomNav*'`: **BUILD SUCCESSFUL**.
+- `:app:validateDebugScreenshotTest --tests '*MuscleVolumeScreenshotTestKt.MuscleVolumeRankedListScrolledAboveBottomNav*'`: **BUILD SUCCESSFUL**; the scrolled render matches its reference.
 - `git diff --check`: clean.
 - No Android device is connected; touch behavior and TalkBack were not device-tested. Controls use semantic tabs, labeled 48dp icon buttons, and 48dp-minimum list rows.
 

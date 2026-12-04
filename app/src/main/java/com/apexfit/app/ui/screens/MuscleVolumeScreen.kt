@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -137,7 +139,8 @@ internal fun MuscleVolumeContent(
     onNavigatePeriod: ((Int) -> Unit)? = null,
     targets: List<MuscleTargetRevision>? = emptyList(),
     targetLoadError: Boolean = false,
-    onScheduleTarget: (suspend (String, Int?, LocalDate) -> Unit)? = null
+    onScheduleTarget: (suspend (String, Int?, LocalDate) -> Unit)? = null,
+    scrollState: LazyListState? = null
 ) {
     var periodIndex by rememberSaveable(initialPeriod) {
         mutableIntStateOf(MuscleVolumePeriod.entries.indexOf(initialPeriod).coerceAtLeast(0))
@@ -221,7 +224,8 @@ internal fun MuscleVolumeContent(
         )
     }
     LazyColumn(
-        Modifier.fillMaxSize().background(ApexColors.Canvas).padding(horizontal = 20.dp),
+        modifier = Modifier.fillMaxSize().background(ApexColors.Canvas).padding(horizontal = 20.dp),
+        state = scrollState ?: rememberLazyListState(),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
         item {
