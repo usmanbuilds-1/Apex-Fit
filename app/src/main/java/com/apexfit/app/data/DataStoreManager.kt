@@ -174,7 +174,8 @@ class DataStoreManager(context: Context) {
     suspend fun saveSettingsProfile(
         name: String, goal: String, units: String, equipment: String,
         height: Double, age: Int, sex: String, currentWeightKg: Double,
-        goalWeightKg: Double, manualCalories: Boolean, calories: Int
+        goalWeightKg: Double, manualCalories: Boolean, calories: Int,
+        weeklyWorkouts: Int? = null
     ) {
         context.dataStore.edit {
             it[USER_NAME_KEY] = name
@@ -193,6 +194,7 @@ class DataStoreManager(context: Context) {
             it[GOAL_WEIGHT_KEY] = goalWeightKg
             it[CALORIE_TARGET_MANUAL_KEY] = manualCalories
             it[CALORIE_TARGET_VALUE_KEY] = calories
+            weeklyWorkouts?.let { sessions -> it[WEEKLY_WORKOUTS_KEY] = sessions }
         }
     }
 

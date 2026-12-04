@@ -53,3 +53,31 @@ After resolving the local merge against PR #63 head 35720cc941735ef8fae952c31e40
 Combined verification status: :app:assembleDebug passed; :app:lintDebug passed (149 warnings and 5 hints across the project); the targeted screenshot render task passed. :app:testDebugUnitTest had 621 passing tests and one failure. The failure reproduced in isolation: AuditRegressionTestV4.committedReceiptRecoversExactPrsAndDatabaseSetsAfterCrashBeforeDraftClear fails at line 1244 because it expects a legacy PR record, while the integrated remote domain change intentionally stopped generating unsupported legacy PR rows. This domain/test expectation needs its technical owner to reconcile before the combined test gate is green. No domain code or test expectation was changed in this UI pass. git diff --check and git diff --cached --check passed.
 
 The full-app screenshot-golden result remains separate: the earlier validator reported 30 matches, 42 differences, and 32 missing references across 104 previews. This Progress render review does not clear those results. Physical-device interaction and accessibility checks remain pending.
+
+## Settings — supported fields, iteration 2 (2026-12-05)
+
+**Screen question:** Can I safely change supported profile settings and manage my saved data?
+
+**Renders:** deterministic Compose PREVIEW fixtures with controlled values, not the live Activity route:
+
+- `render_review/settings_supported_dark_390x890_preview.png`
+- `render_review/settings_supported_dark_360x800_fs1.3_preview.png`
+
+Command: `:app:updateDebugScreenshotTest --tests '*ApprovedScreensComparisonScreenshotTestKt.SettingsFullScreenNightLedger*' --max-workers=1 --no-daemon`.
+
+Compared with [the approved Stitch Settings reference](https://stitch.google.com/projects/14369859982852578965), the preview preserves the Night Ledger title, flat divided rows, supported profile values, data actions, and destructive action at the end. It retains the app's existing personal details and weight controls plus a Save/Cancel pair because those are real app capabilities. Workout reminders and a user-editable protein target remain omitted for this version; the user deferred them until their data-owner contracts are defined. No placeholder rows or fabricated values were added to production.
+
+### First-pass critique and corrections
+
+1. The comparison fixture said `Export My Data (CSV)`, but production exports JSON. Corrected the fixture to `Export My Data (JSON)`.
+2. At 360dp and 1.3× text, `Personal details` wrapped while its value remained trailing, producing an awkward row. Disclosure values now move below labels when system font scale is increased; normal-size rows keep the trailing-value composition.
+3. Source audit found weekly sessions and units persisted immediately even though the rest of the profile used Save/Cancel. Both are now staged with the profile and saved through the existing preference write. Cancel/Back discard the draft. Unit selection uses radio-button semantics, and its weight drafts convert before validation.
+
+### Re-verification
+
+Re-rendered and opened both fixtures after the corrections. The 390dp standard-text preview retains its original row rhythm and Save/Cancel hierarchy. The 360dp / 1.3× preview stacks disclosure labels and values without overlap; the rest continues below the scroll viewport. The screen remains a plain list with no new card layers, gradients, glow, or filler.
+
+- Function inventory: 10 pre-change items; 10 still represented; 0 removed. Export, privacy/terms links, and reset confirmation remain in the production source.
+- Accessibility spot-check: disclosure rows and actions keep 48dp minimum targets; selected unit state is semantic; enlarged text no longer collides. Numeric contrast, TalkBack order, IME, system Back, and device navigation are NOT_TESTED.
+- Data/state review: actual route reads saved preference flows; preview values are examples only. Save-error, export-warning, reset-confirmation, and saving states were not rendered in this preview.
+- Device verification: NOT_TESTED — no Android device or configured emulator is available.

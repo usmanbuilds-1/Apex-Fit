@@ -25,8 +25,8 @@ class SharedTargetsNutritionTest {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         try {
             val store = DataStoreManager.getInstance(context)
-            store.saveSettingsProfile("Test", "Maintain", "kg", "Gym", 175.0, 30, "male", 70.0, 70.0, false, 2000)
-            store.saveWeeklyWorkouts(3)
+            store.saveSettingsProfile("Test", "Maintain", "kg", "Gym", 175.0, 30, "male", 70.0, 70.0, false, 2000, weeklyWorkouts = 3)
+            assertEquals(3, store.weeklyWorkoutsFlow.first())
             val weights = (0..9).map { WeightEntry(LocalDate.now().minusDays(it.toLong()).toString(), 70.0) }
             val meals = (0..9).map { NutritionEntry(LocalDate.now().minusDays(it.toLong()).toString(), 3000, 150, 300, 100) }
             weights.forEach { db.fitnessDao().insertWeightEntry(it) }

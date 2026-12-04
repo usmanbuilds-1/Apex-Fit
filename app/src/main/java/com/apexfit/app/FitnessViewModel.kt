@@ -31,7 +31,8 @@ class FitnessViewModel @Inject constructor(
     data class SettingsSnapshot(
         val name: String, val goal: String, val calories: Int, val manual: Boolean,
         val height: Double, val age: Int, val sex: String,
-        val weight: Double, val goalWeight: Double, val units: String
+        val weight: Double, val goalWeight: Double, val units: String,
+        val weeklyWorkouts: Int
     )
 
     suspend fun loadSettingsSnapshot(): SettingsSnapshot {
@@ -41,7 +42,8 @@ class FitnessViewModel @Inject constructor(
             dataStore.usernameFlow.first(), dataStore.goalFlow.first(),
             dataStore.calorieTargetValueFlow.first(), dataStore.calorieTargetManualFlow.first(),
             dataStore.heightFlow.first(), dataStore.ageFlow.first(), dataStore.sexFlow.first(),
-            current, explicitGoal ?: current, dataStore.unitsFlow.first()
+            current, explicitGoal ?: current, dataStore.unitsFlow.first(),
+            dataStore.weeklyWorkoutsFlow.first()
         )
     }
 
@@ -197,14 +199,14 @@ class FitnessViewModel @Inject constructor(
     suspend fun saveSettings(
         name: String, goal: String, units: String, equipment: String, height: Double,
         age: Int, sex: String, currentWeight: Double, goalWeight: Double,
-        manualCalories: Boolean, calories: Int
+        manualCalories: Boolean, calories: Int, weeklyWorkouts: Int? = null
     ) {
         val generation = LocalResetCoordinator.currentGeneration()
         val divisor = if (units.lowercase() in listOf("lb", "lbs")) AppConstants.KG_TO_LBS else 1.0
         LocalDataGate.mutate(generation) { dataStore.saveSettingsProfile(
             name.trim().take(AppConstants.MAX_NAME_LENGTH), goal, units, equipment,
             height, age, sex, currentWeight / divisor, goalWeight / divisor,
-            manualCalories, if (manualCalories) calories else 0
+            manualCalories, if (manualCalories) calories else 0, weeklyWorkouts
         ) }
     }
 

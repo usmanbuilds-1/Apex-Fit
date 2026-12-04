@@ -117,6 +117,7 @@ fun PlanBuilderFullScreenNightLedger() {
 
 @PreviewTest
 @Preview(widthDp = 390, heightDp = 890, locale = "en-US")
+@Preview(widthDp = 360, heightDp = 800, fontScale = 1.3f, locale = "en-US")
 @Composable
 fun SettingsFullScreenNightLedger() {
     ApexFitTheme {
@@ -173,7 +174,7 @@ fun SettingsFullScreenNightLedger() {
                     }
                 }
                 SettingsActionRow(Modifier.fillMaxWidth(), onClick = {}) {
-                    Text("Export My Data (CSV)", color = ApexColors.TextPrimary)
+                    Text("Export My Data (JSON)", color = ApexColors.TextPrimary)
                 }
                 SettingsActionRow(Modifier.fillMaxWidth(), onClick = {}) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,

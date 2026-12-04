@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -39,6 +40,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.apexfit.app.FitnessViewModel
 import com.apexfit.app.HomeViewModel
 import com.apexfit.app.WorkoutExecutionViewModel
+import com.apexfit.app.utils.fromDisplayWeightToKg
 import com.apexfit.app.utils.toDisplayWeight
 import com.apexfit.app.ui.theme.*
 import kotlinx.coroutines.launch
@@ -51,9 +53,10 @@ fun SettingsScreen(
     workoutExecutionViewModel: WorkoutExecutionViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit = {}
 ) {
-    // TODO(settings/data owner): Persisted workout reminders and a user-facing protein-target
-    // contract are required to match the approved Stitch screen. Keep placeholder controls out
-    // until their real state, save behavior, and permission/target rules are defined.
+    // TODO(settings/data owner): Later version must define workout-reminder persistence,
+    // scheduling/time-zone behavior, and notification permission handling, plus protein-target
+    // ownership, units/range, and manual override/recalculation rules. Do not add placeholder
+    // controls until those contracts and real save behavior exist.
     val fitnessViewModel = viewModel
     val username by fitnessViewModel.username.collectAsStateWithLifecycle()
     val goal by fitnessViewModel.goal.collectAsStateWithLifecycle()
@@ -102,6 +105,8 @@ fun SettingsScreen(
 
     var editName by rememberSaveable { mutableStateOf(username) }
     var editGoal by rememberSaveable { mutableStateOf(goal) }
+    var editUnits by rememberSaveable { mutableStateOf(units) }
+    var editWeeklyWorkouts by rememberSaveable { mutableStateOf(weeklyWorkouts) }
     var editedManualCalValue by rememberSaveable { mutableStateOf(manualCalorieVal.toString()) }
     var editHeight by rememberSaveable { mutableStateOf(userHeight.toString()) }
     var editAge by rememberSaveable { mutableStateOf(userAge.toString()) }
@@ -133,23 +138,26 @@ fun SettingsScreen(
         editHeight = profile.height.toString()
         editAge = profile.age.toString()
         editSex = profile.sex
+        editUnits = profile.units
+        editWeeklyWorkouts = profile.weeklyWorkouts
         editCurrentWeight = profile.weight.toDisplayWeight(profile.units).toString()
         editGoalWeight = profile.goalWeight.toDisplayWeight(profile.units).toString()
         profileLoaded = true
     }
-    LaunchedEffect(units) {
-        if (currentWeightVal > 0.0) {
-            editCurrentWeight = currentWeightVal.toDisplayWeight(units).toString()
-        }
-        if (currentGoalWeight > 0.0) {
-            editGoalWeight = currentGoalWeight.toDisplayWeight(units).toString()
-        }
+
+    fun changeDraftUnits(targetUnits: String) {
+        if (targetUnits == editUnits) return
+        val currentKg = editCurrentWeight.toDoubleOrNull()?.fromDisplayWeightToKg(editUnits)
+        val goalKg = editGoalWeight.toDoubleOrNull()?.fromDisplayWeightToKg(editUnits)
+        if (currentKg != null) editCurrentWeight = currentKg.toDisplayWeight(targetUnits).toString()
+        if (goalKg != null) editGoalWeight = goalKg.toDisplayWeight(targetUnits).toString()
+        editUnits = targetUnits
         currentWeightError = null
         goalWeightError = null
     }
 
-    val weightMin = if (units == "kg") 30.0 else 66.0
-    val weightMax = if (units == "kg") 300.0 else 660.0
+    val weightMin = if (editUnits == "kg") 30.0 else 66.0
+    val weightMax = if (editUnits == "kg") 300.0 else 660.0
 
     Scaffold(
         containerColor = ApexColors.Canvas,
@@ -167,6 +175,7 @@ fun SettingsScreen(
                 },
                 navigationIcon = {
                     IconButton(
+                        enabled = !profileSaving,
                         onClick = onNavigateBack,
                         modifier = Modifier.testTag("settings_back_button")
                     ) {
@@ -396,7 +405,7 @@ fun SettingsScreen(
 
         SettingsDisclosureRow(
             label = "Weekly sessions",
-            value = "$weeklyWorkouts per week",
+            value = "$editWeeklyWorkouts per week",
             expanded = expandedSetting == "sessions",
             onClick = { expandedSetting = if (expandedSetting == "sessions") null else "sessions" }
         ) {
@@ -406,7 +415,7 @@ fun SettingsScreen(
         ) {
             listOf("1", "2", "3", "4", "5", "6+").forEach { option ->
                 val optVal = if (option == "6+") 6 else option.toIntOrNull() ?: 3
-                val selected = (weeklyWorkouts >= 6 && option == "6+") || (weeklyWorkouts < 6 && weeklyWorkouts.toString() == option)
+                val selected = (editWeeklyWorkouts >= 6 && option == "6+") || (editWeeklyWorkouts < 6 && editWeeklyWorkouts.toString() == option)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -418,7 +427,7 @@ fun SettingsScreen(
                             RoundedCornerShape(8.dp)
                         )
                         .semantics { this.selected = selected }
-                        .clickable(role = Role.Tab) { fitnessViewModel.updateWeeklyWorkouts(optVal) }
+                        .clickable(role = Role.Tab) { editWeeklyWorkouts = optVal }
                         .padding(vertical = 12.dp)
                         .heightIn(min = 48.dp)
                         .testTag("settings_weekly_workouts_$option"),
@@ -438,7 +447,7 @@ fun SettingsScreen(
 
         SettingsDisclosureRow(
             label = "Units",
-            value = if (units == "kg") "kg · cm" else "lb · cm",
+            value = if (editUnits == "kg") "kg · cm" else "lb · cm",
             expanded = expandedSetting == "units",
             onClick = { expandedSetting = if (expandedSetting == "units") null else "units" }
         ) {
@@ -448,7 +457,7 @@ fun SettingsScreen(
         ) {
             val unitOptions = listOf("Metric (kg / cm)" to "kg", "Imperial (lb)" to "lb")
             for ((label, code) in unitOptions) {
-                val isSelected = units == code
+                val isSelected = editUnits == code
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -459,7 +468,7 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(10.dp)
                         )
                         .semantics { selected = isSelected }
-                        .clickable(role = Role.Switch) { fitnessViewModel.setPreferredUnits(code) }
+                        .clickable(role = Role.RadioButton) { changeDraftUnits(code) }
                         .padding(vertical = 12.dp)
                         .heightIn(min = 48.dp)
                         .testTag("settings_unit_$code"),
@@ -495,11 +504,11 @@ fun SettingsScreen(
                         val filtered = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')
                         editCurrentWeight = filtered
                         val v = filtered.toDoubleOrNull()
-                        currentWeightError = if (v != null && v !in weightMin..weightMax) "Must be $weightMin-$weightMax $units" else null
+                        currentWeightError = if (v != null && v !in weightMin..weightMax) "Must be $weightMin-$weightMax $editUnits" else null
                     },
                     isError = currentWeightError != null,
                     supportingText = { Text("Log or edit weight in Progress.", color = SecondaryText) },
-                    label = { Text(stringResource(R.string.settings_current_weight, units), color = SecondaryText) },
+                    label = { Text(stringResource(R.string.settings_current_weight, editUnits), color = SecondaryText) },
                     textStyle = TextStyle(color = PrimaryText, fontFamily = JetBrainsMonoFamily),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("settings_current_weight_input"),
@@ -518,11 +527,11 @@ fun SettingsScreen(
                         val filtered = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')
                         editGoalWeight = filtered
                         val v = filtered.toDoubleOrNull()
-                        goalWeightError = if (v != null && v !in weightMin..weightMax) "Must be $weightMin-$weightMax $units" else null
+                        goalWeightError = if (v != null && v !in weightMin..weightMax) "Must be $weightMin-$weightMax $editUnits" else null
                     },
                     isError = goalWeightError != null,
                     supportingText = goalWeightError?.let { { Text(it, color = RedAccent) } },
-                    label = { Text(stringResource(R.string.settings_goal_weight, units), color = SecondaryText) },
+                    label = { Text(stringResource(R.string.settings_goal_weight, editUnits), color = SecondaryText) },
                     textStyle = TextStyle(color = PrimaryText, fontFamily = JetBrainsMonoFamily),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("settings_goal_weight_input"),
@@ -545,6 +554,7 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedButton(
+                enabled = !profileSaving,
                 onClick = onNavigateBack,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, BorderSubtle),
@@ -578,14 +588,14 @@ fun SettingsScreen(
                     }
                     val cw = editCurrentWeight.toDoubleOrNull()
                     if (cw == null || cw !in weightMin..weightMax) {
-                        currentWeightError = "Weight must be $weightMin-$weightMax $units"
+                        currentWeightError = "Weight must be $weightMin-$weightMax $editUnits"
                         return@Button
                     } else {
                         currentWeightError = null
                     }
                     val gw = editGoalWeight.toDoubleOrNull()
                     if (gw == null || gw !in weightMin..weightMax) {
-                        goalWeightError = "Weight must be $weightMin-$weightMax $units"
+                        goalWeightError = "Weight must be $weightMin-$weightMax $editUnits"
                         return@Button
                     } else {
                         goalWeightError = null
@@ -601,8 +611,9 @@ fun SettingsScreen(
                     scope.launch {
                         try {
                             fitnessViewModel.saveSettings(
-                                editName, editGoal, units, equipmentVal, hVal, ageVal,
-                                editSex.lowercase(), cw, gw, editIsManual, calVal
+                                editName, editGoal, editUnits, equipmentVal, hVal, ageVal,
+                                editSex.lowercase(), cw, gw, editIsManual, calVal,
+                                weeklyWorkouts = editWeeklyWorkouts
                             )
                             onNavigateBack()
                         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -800,6 +811,7 @@ internal fun SettingsDisclosureRow(
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val useStackedValue = LocalDensity.current.fontScale > 1f
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalDivider(color = ApexColors.BorderSubtle)
         Row(
@@ -811,21 +823,42 @@ internal fun SettingsDisclosureRow(
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = label,
-                fontFamily = InterFamily,
-                fontSize = 14.sp,
-                color = PrimaryText,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = value,
-                fontFamily = InterFamily,
-                fontSize = 14.sp,
-                color = SecondaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (useStackedValue) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = label,
+                        fontFamily = InterFamily,
+                        fontSize = 14.sp,
+                        color = PrimaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = value,
+                        fontFamily = InterFamily,
+                        fontSize = 14.sp,
+                        color = SecondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Text(
+                    text = label,
+                    fontFamily = InterFamily,
+                    fontSize = 14.sp,
+                    color = PrimaryText,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = value,
+                    fontFamily = InterFamily,
+                    fontSize = 14.sp,
+                    color = SecondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Icon(
                 painter = painterResource(
                     if (expanded) ApexIcons.ChevronDown else ApexIcons.ChevronRight
